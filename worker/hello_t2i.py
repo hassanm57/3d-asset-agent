@@ -22,10 +22,15 @@ MODELS = {
 }
 
 # Asset-friendly prompt wrapper: isolated object, clean background, good for image->3D.
+# Note: the phrase "game asset" pulled SDXL toward sprite sheets (many copies), so we avoid it.
 PROMPT_TEMPLATE = (
-    "{subject}, single game asset, centered, full object in frame, "
-    "three-quarter view, plain white background, soft even studio lighting, "
-    "high detail, 3d render"
+    "product photo of a single {subject}, one object only, isolated, centered, "
+    "entire object visible with margin, three-quarter view, "
+    "plain white background, soft even studio lighting, highly detailed"
+)
+NEGATIVE = (
+    "multiple objects, many, group, collection, pattern, tiled, sprite sheet, "
+    "cropped, cut off, text, watermark, busy background, shadows on background"
 )
 
 
@@ -33,12 +38,16 @@ def load(model: str):
     from diffusers import DiffusionPipeline
 
     if model == "sdxl":
+        from diffusers import AutoencoderKL
+
+        # The stock SDXL VAE overflows in fp16, so diffusers upcasts it to fp32 for decoding
+        # (slow, +VRAM). This community fix stays numerically stable in fp16.
+        vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16)
         pipe = DiffusionPipeline.from_pretrained(
-            MODELS[model], torch_dtype=torch.float16, variant="fp16", use_safetensors=True
+            MODELS[model], vae=vae, torch_dtype=torch.float16, variant="fp16", use_safetensors=True
         )
         pipe.to("cuda")
-        settings = dict(num_inference_steps=30, guidance_scale=6.0,
-                        negative_prompt="cropped, multiple objects, text, watermark, busy background")
+        settings = dict(num_inference_steps=30, guidance_scale=6.0, negative_prompt=NEGATIVE)
     else:
         pipe = DiffusionPipeline.from_pretrained(MODELS[model], torch_dtype=torch.bfloat16)
         # Moves each sub-model to GPU only while it runs -> fits in 16 GB.
