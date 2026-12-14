@@ -1,0 +1,9 @@
+# Install torch first from the CUDA index:
+#   uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+diffusers>=0.31
+transformers>=4.46
+accelerate>=1.0
+safetensors>=0.4
+sentencepiece
+protobuf
+pillow
