@@ -17,6 +17,58 @@ AZIMUTHS = [0, 45, 90, 180, 270, 315]
 NEGATIVE = "watermark, ugly, deformed, noisy, blurry, low contrast"
 
 
+def _stub_nvdiffrast() -> None:
+    """`mvadapter.utils` eagerly imports its mesh renderer, nvdiffrast (a compiled CUDA
+    extension we don't build on Windows), although image->multiview never renders a mesh.
+    Register a placeholder so the camera helpers import; any real use raises clearly."""
+    import importlib.util
+    import sys
+    import types
+
+    if "nvdiffrast" in sys.modules or importlib.util.find_spec("nvdiffrast") is not None:
+        return
+
+    class _Missing:
+        def __init__(self, *a, **k):
+            raise ImportError("nvdiffrast is not installed (only needed for mesh rendering/texturing)")
+
+    def _getattr(name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Missing
+
+    pkg, sub = types.ModuleType("nvdiffrast"), types.ModuleType("nvdiffrast.torch")
+    sub.__getattr__ = _getattr
+    pkg.torch = sub
+    sys.modules["nvdiffrast"], sys.modules["nvdiffrast.torch"] = pkg, sub
+
+
+def _camera_helpers():
+    """Import only mvadapter/utils/geometry.py and mesh_utils/camera.py.
+
+    The `mvadapter.utils` package __init__ files import the whole texturing toolkit
+    (nvdiffrast, triton, ...). We register those two packages as bare namespaces so
+    their __init__ never runs, then import just the modules we need (pure PyTorch)."""
+    import importlib
+    import os
+    import sys
+    import types
+
+    import mvadapter
+
+    _stub_nvdiffrast()  # camera.py -> mesh_utils/utils.py still does `import nvdiffrast.torch`
+    utils_dir = os.path.join(os.path.dirname(mvadapter.__file__), "utils")
+    for name, path in [("mvadapter.utils", utils_dir),
+                       ("mvadapter.utils.mesh_utils", os.path.join(utils_dir, "mesh_utils"))]:
+        if name not in sys.modules:
+            pkg = types.ModuleType(name)
+            pkg.__path__ = [path]
+            sys.modules[name] = pkg
+    camera = importlib.import_module("mvadapter.utils.mesh_utils.camera")
+    geometry = importlib.import_module("mvadapter.utils.geometry")
+    return camera.get_orthogonal_camera, geometry.get_plucker_embeds_from_cameras_ortho
+
+
 class MultiView:
     def __init__(self, device: str = "cuda", dtype=torch.float16):
         from diffusers import AutoencoderKL
@@ -41,7 +93,7 @@ class MultiView:
     def __call__(self, reference: Image.Image, prompt: str, seed: int,
                  steps: int = 50, guidance: float = 3.0, size: int = 768) -> list[Image.Image]:
         """`reference`: RGB, object centered on 50% gray at `size`x`size` (utils.fit_on_canvas)."""
-        from mvadapter.utils import get_orthogonal_camera, get_plucker_embeds_from_cameras_ortho
+        get_orthogonal_camera, get_plucker_embeds_from_cameras_ortho = _camera_helpers()
 
         n = len(AZIMUTHS)
         cameras = get_orthogonal_camera(
