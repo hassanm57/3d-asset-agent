@@ -23,6 +23,41 @@ Lessons:
 - The phrase "game asset" pushes SDXL toward sprite sheets. Asking for a product photo of a single object works better.
 - Even with a good prompt, some seeds give unusable framings. The image stage should produce **several candidates and auto-filter** them, e.g. one connected foreground blob that doesn't touch the image border.
 
+## 2026-12-16: Multi-view stage (`worker/gen_views.py`)
+Pipeline: SDXL (4 candidates) → BiRefNet matte + score → MV-Adapter I2MV SDXL (6 views at 0/45/90/180/270/315°, 768²) → BiRefNet → QC → exposure matching.
+
+Install on the GPU PC (no nvdiffrast/triton/open3d):
+```bat
+git clone https://github.com/huanngzh/MV-Adapter third_party\MV-Adapter   :: commit 4277e00
+set "PYTHONUTF8=1"   :: its setup.py reads README with the Windows default codepage otherwise
+uv pip install --python .venv\Scripts\python.exe --no-deps -e third_party\MV-Adapter
+uv pip install --python .venv\Scripts\python.exe -r worker\requirements.txt
+```
+BiRefNet is pinned to revision `e2bf8e4` because it runs remote code.
+
+### Speed and memory: multi-view generation step
+| Change | Time | Peak alloc / reserved | Note |
+|---|---|---|---|
+| First run: fp32 weights downloaded and cast, all on GPU | 3080 s | 15.2 GiB / – | Spilled into system RAM (Windows sysmem fallback) |
+| fp16 weights, text encoders kept on CPU | 335 s | 13.7 / 16.7 GiB | Still spilling |
+| + `PYTORCH_CUDA_ALLOC_CONF` tuning | 841 s | 13.7 / 17.4 GiB | Worse, so reverted |
+| **+ sequential CFG (UNet batch of 12 run as 2×6)** | **65 s** | 13.8 / 16.0 GiB | Output identical (mean pixel diff < 0.5/255) |
+
+Pitfalls:
+- `enable_model_cpu_offload()` breaks MV-Adapter. accelerate copies call kwargs, so its reference-feature cache dict stays empty, which raises a KeyError.
+- `init_custom_adapter` creates fp32 layers after an fp16 load, so call `pipe.to(dtype)` afterwards.
+
+### Quality (barrel, seed 42)
+| Reference fill | Cropped views | Height ratio | Mirror IoU 0/180, 90/270 | Result |
+|---|---|---|---|---|
+| 0.9 | 315 | 1.05 | 0.991, 0.989 | FAIL |
+| 0.8 | 45, 315 | 1.009 | 0.993, 0.986 | FAIL |
+| **0.7** | none | 1.012 | 0.994, 0.989 | **PASS** (now the default) |
+
+- MV-Adapter chooses its own output scale, and output size is not monotonic in reference fill.
+- **Baked-in lighting:** per-view median CIELAB lightness ranged from −20 to +21 vs the reference, while chroma stayed within 5. One side comes out lit and the other in shadow. Exposure matching in linear light reduces this to within ±6.4 (`views_norm/`).
+- **Known gap:** the stand design differs between the front/back views (thin trestle) and the side views (rocker cradle). Silhouette checks compare only opposite pairs, so they don't catch disagreement *between* pairs.
+
 ### Reproduce
 ```bat
 winget install --id astral-sh.uv -e
