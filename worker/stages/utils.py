@@ -55,6 +55,34 @@ def fit_on_canvas(rgba: Image.Image, size: int, fill: float = 0.9, gray: float =
     return on_background(canvas, (g, g, g))
 
 
+def _srgb_to_linear(x: np.ndarray) -> np.ndarray:
+    return np.where(x > 0.04045, ((x + 0.055) / 1.055) ** 2.4, x / 12.92)
+
+
+def _linear_to_srgb(x: np.ndarray) -> np.ndarray:
+    return np.where(x > 0.0031308, 1.055 * np.power(x, 1 / 2.4) - 0.055, x * 12.92)
+
+
+def match_exposure(view: Image.Image, reference: Image.Image, max_gain: float = 3.0) -> Image.Image:
+    """Scale a view's brightness so its median foreground luminance matches the reference.
+
+    Done in *linear* light (undoing the sRGB gamma curve first), which is how a camera
+    exposure change behaves physically: hue and saturation stay the same. This evens out
+    overall brightness between views; it does not remove shading direction within a view."""
+    def lum(rgb_lin):
+        return rgb_lin @ np.array([0.2126, 0.7152, 0.0722])
+
+    v = np.array(view).astype(np.float64) / 255.0
+    r = np.array(reference).astype(np.float64) / 255.0
+    v_lin, r_lin = _srgb_to_linear(v[..., :3]), _srgb_to_linear(r[..., :3])
+    fg_v, fg_r = v[..., 3] > 0.8, r[..., 3] > 0.8
+    gain = np.median(lum(r_lin[fg_r])) / max(np.median(lum(v_lin[fg_v])), 1e-4)
+    gain = float(np.clip(gain, 1 / max_gain, max_gain))
+    out = _linear_to_srgb(np.clip(v_lin * gain, 0, 1))
+    rgba = np.concatenate([out, v[..., 3:]], axis=-1)
+    return Image.fromarray((rgba * 255).round().astype(np.uint8), "RGBA")
+
+
 def grid(images: list[Image.Image], cols: int, cell: int = 384, labels: list[str] | None = None) -> Image.Image:
     """Contact sheet for quick visual review."""
     from PIL import ImageDraw
