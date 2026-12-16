@@ -11,16 +11,24 @@ Outputs in outputs/<slug>/:
     candidates/cand_<seed>.png + _rgba.png   all SDXL candidates and their cutouts
     reference.png / reference_rgba.png       the chosen candidate
     views/view_<azimuth>.png                 RGBA views, background removed
-    candidates_sheet.png, views_sheet.png    contact sheets for quick review
+    views_norm/view_<azimuth>.png            same, exposure-matched to the reference
+    candidates_sheet.png, views_sheet.png    contact sheets (views: raw row + normalized row)
     report.json                              scores, QC checks, timings, VRAM
 """
 
-import argparse
-import json
-from pathlib import Path
+import os
 
-from .stages import qc
-from .stages.utils import fit_on_canvas, free_gpu, grid, stage
+# Must be set before CUDA initializes. The multi-view step reserved 16.7 GiB for 13.7 GiB of
+# live tensors (cache fragmentation) and spilled into system RAM. Returning cached blocks
+# earlier and not splitting big blocks keeps the reserved pool closer to what's in use.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "garbage_collection_threshold:0.6,max_split_size_mb:256")
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from .stages import qc  # noqa: E402
+from .stages.utils import fit_on_canvas, free_gpu, grid, match_exposure, stage  # noqa: E402
 
 
 def main() -> None:
@@ -89,16 +97,24 @@ def main() -> None:
         matter = Matter()
         view_cut = {az: matter(v) for az, v in zip(AZIMUTHS, views)}
     del matter; free_gpu()
-    for az, v in view_cut.items():
-        v.save(out / "views" / f"view_{az:03d}.png")
-    log["multiview_qc"] = qc.multiview_consistency(view_cut)
-    grid([reference] + list(view_cut.values()), cols=7,
-         labels=["reference"] + [f"az {a}" for a in AZIMUTHS]).save(out / "views_sheet.png")
+    (out / "views_norm").mkdir(exist_ok=True)
+    view_norm = {az: match_exposure(v, ref_rgba) for az, v in view_cut.items()}
+    for az in AZIMUTHS:
+        view_cut[az].save(out / "views" / f"view_{az:03d}.png")
+        view_norm[az].save(out / "views_norm" / f"view_{az:03d}.png")
+    log["multiview_qc"] = qc.multiview_consistency(view_cut, ref_rgba)
+    log["multiview_qc_normalized"] = qc.color_consistency(view_norm, ref_rgba)
+    ref_fit = fit_on_canvas(ref_rgba, 768, fill=0.8)
+    grid([ref_fit] + list(view_cut.values()) + [ref_fit] + list(view_norm.values()), cols=7,
+         labels=["reference"] + [f"raw az {a}" for a in AZIMUTHS]
+         + ["reference"] + [f"exposure-matched az {a}" for a in AZIMUTHS]).save(out / "views_sheet.png")
 
     (out / "report.json").write_text(json.dumps(log, indent=2))
     q = log["multiview_qc"]
     print(f"multi-view QC: {'PASS' if q['pass'] else 'FAIL'} {q['checks']} "
-          f"height_ratio={q['height_ratio']} mirror_iou={q['mirror_iou']}")
+          f"height_ratio={q['height_ratio']} mirror_iou={q['mirror_iou']} warnings={q['warnings']}")
+    print("color per view (raw):       ", q["color"]["per_view"])
+    print("color per view (normalized):", log["multiview_qc_normalized"]["per_view"])
     print(f"saved {out.resolve()}")
 
 
