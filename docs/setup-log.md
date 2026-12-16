@@ -58,6 +58,19 @@ Pitfalls:
 - **Baked-in lighting:** per-view median CIELAB lightness ranged from −20 to +21 vs the reference, while chroma stayed within 5. One side comes out lit and the other in shadow. Exposure matching in linear light reduces this to within ±6.4 (`views_norm/`).
 - **Known gap:** the stand design differs between the front/back views (thin trestle) and the side views (rocker cradle). Silhouette checks compare only opposite pairs, so they don't catch disagreement *between* pairs.
 
+### Test A: 4 different prompts (retry on QC fail, up to 2 extra seeds)
+| Prompt | Attempts | Height ratio | Mirror IoU | What we saw |
+|---|---|---|---|---|
+| sci-fi metal cargo crate | 3 (first 2 cropped) | 1.010 | 0.992 / 0.994 | Box shape consistent; **panel layout swaps between views** |
+| fantasy steel longsword | 2 (first cropped) | 1.013 | 0.984 / 0.976 | SDXL added a crossed scabbard; the sword lies diagonally |
+| glass potion bottle | 1 | 1.003 | 0.993 / 0.993 | Most consistent set; grey background baked into the glass |
+| stylized knight, A-pose | 1 | 1.004 | 0.971 / 0.965 | Good front/back agreement; SDXL added a pedestal; arms not in A-pose |
+
+Findings:
+- **Reference camera angle matters most.** The SDXL prompt asks for a three-quarter view, but MV-Adapter assumes the reference is the 0° front view at eye level. Front-facing references (potion, knight) gave consistent views; three-quarter ones (crate, sword) were reinterpreted.
+- The QC checks (silhouettes and average colour) pass sets where details sit in the wrong place.
+- The visual report is built with `tools/build_report.py` and published as the "Multi-view test A" artifact.
+
 ### Reproduce
 ```bat
 winget install --id astral-sh.uv -e
