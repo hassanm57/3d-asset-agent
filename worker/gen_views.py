@@ -30,12 +30,13 @@ def main() -> None:
     ap.add_argument("--candidates", type=int, default=4)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--mv-steps", type=int, default=50)
-    ap.add_argument("--fill", type=float, default=0.8, help="reference object size as a fraction of the MV-Adapter canvas")
+    ap.add_argument("--fill", type=float, default=0.7,
+                    help="reference object size as a fraction of the MV-Adapter canvas (0.7: no cropping in tests)")
     ap.add_argument("--out", default="outputs")
     args = ap.parse_args()
 
     slug = "_".join(args.subject.lower().split())[:48]
-    out = Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.8 else ""))
+    out = Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.7 else ""))
     (out / "candidates").mkdir(parents=True, exist_ok=True)
     (out / "views").mkdir(exist_ok=True)
     log: dict = {"subject": args.subject, "timings": {}}
@@ -78,7 +79,8 @@ def main() -> None:
     # 3) Reference -> 6 consistent views
     from .stages.multiview import AZIMUTHS, MultiView
 
-    # 0.8 (not MV-Adapter's 0.9): wide objects grow in the 45/315 views and got cropped.
+    # MV-Adapter picks its own output scale; with the barrel, fill 0.9 and 0.8 got the 45/315
+    # views cropped while 0.7 passed (output size is not monotonic in fill). See setup-log.
     reference = fit_on_canvas(ref_rgba, 768, fill=args.fill)
     with stage("multiview_load", log["timings"]):
         mv = MultiView()
