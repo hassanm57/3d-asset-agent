@@ -1,13 +1,19 @@
 """Build a visual HTML report from gen_views output folders.
 
 Usage:
-    python tools/build_report.py <runs_dir> <site_dir> [title]
+    python tools/build_report.py <runs_dir> <site_dir> [title] [notes.json]
+
+notes.json (optional): {"summary": [...], "assets": {"<subject>": [...]}} with
+hand-written observations shown on the page. Images are embedded as data URIs
+so the report is a single self-contained HTML file.
 
 <runs_dir> holds one folder per asset (copied from the GPU PC's outputs/), each with
 report.json, candidates/, reference_mv_input.png, attempts/, views/, views_norm/.
 Writes <site_dir>/index.html plus downscaled images in <site_dir>/img/.
 """
 
+import base64
+import io
 import json
 import sys
 from pathlib import Path
@@ -20,17 +26,20 @@ AZ = [0, 45, 90, 180, 270, 315]
 def main() -> None:
     src, dst = Path(sys.argv[1]), Path(sys.argv[2])
     title = sys.argv[3] if len(sys.argv) > 3 else "Multi-view test run"
-    img = dst / "img"
-    img.mkdir(parents=True, exist_ok=True)
+    notes = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else {}
+    dst.mkdir(parents=True, exist_ok=True)
 
     def thumb(path: Path, name: str, size: int = 360) -> str:
         im = Image.open(path)
         im.thumbnail((size, size), Image.LANCZOS)
+        buf = io.BytesIO()
         if im.mode == "RGBA":  # keep transparency so the page's checkerboard shows through
-            im.save(img / f"{name}.webp", "WEBP", quality=80)
-            return f"img/{name}.webp"
-        im.convert("RGB").save(img / f"{name}.jpg", "JPEG", quality=82)
-        return f"img/{name}.jpg"
+            im.save(buf, "WEBP", quality=80)
+            mime = "image/webp"
+        else:
+            im.convert("RGB").save(buf, "JPEG", quality=82)
+            mime = "image/jpeg"
+        return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
 
     assets = []
     for i, d in enumerate(sorted(p for p in src.iterdir() if (p / "report.json").exists())):
@@ -65,6 +74,7 @@ def main() -> None:
         t = r["timings"]
         assets.append({
             "id": k, "subject": r["subject"], "cands": cands,
+            "notes": notes.get("assets", {}).get(r["subject"], []),
             "refin": thumb(d / "reference_mv_input.png", f"{k}_refin"),
             "views": views, "pass": q["pass"], "checks": q["checks"], "warnings": q["warnings"],
             "height_ratio": q["height_ratio"], "mirror": q["mirror_iou"],
@@ -73,7 +83,10 @@ def main() -> None:
             "mv_secs": [v["seconds"] for n, v in t.items() if n.startswith("multiview_generate")],
         })
 
-    html = TEMPLATE.replace("__TITLE__", title).replace("__DATA__", json.dumps(assets))
+    html = (TEMPLATE.replace("__TITLE__", title)
+            .replace("__SUMMARY__", json.dumps(notes.get("summary", [])))
+            .replace("__HERO__", json.dumps(notes.get("hero", "")))
+            .replace("__DATA__", json.dumps(assets)))
     (dst / "index.html").write_text(html, encoding="utf-8")
     print(f"wrote {dst / 'index.html'} with {len(assets)} assets")
 
@@ -134,11 +147,14 @@ nav a:hover,nav a:focus-visible{border-color:var(--rose);outline:none}
 .fillb.big{background:var(--rose)}
 .legend{display:grid;grid-template-columns:64px minmax(0,1fr) minmax(0,1fr);gap:8px;font-size:13px;color:var(--mute)}
 .crop{color:var(--rose)}
+.sum{margin:14px 0 0;padding-left:20px;max-width:80ch}.sum li{margin:6px 0}
+.notes{background:var(--panel);border-radius:10px;padding:12px 16px 12px 34px;margin:14px 0 0}.notes li{margin:4px 0}
 @media(max-width:700px){.row,.hero{grid-template-columns:repeat(3,minmax(0,1fr))}.row4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body>
 <header class="band"><div class="wrap">
 <h1>__TITLE__</h1>
 <p class="mute">Every stage of the text → reference → 6 views pipeline, for each test prompt. Checkerboard = transparent pixels (background removed).</p>
+<ul class="sum" id="sum"></ul>
 <div class="hero" id="hero"></div>
 <div class="flow">
 <div><b>SDXL</b><span>prompt + 4 seeds → 4 RGB images, 1024²</span></div>
@@ -153,8 +169,11 @@ nav a:hover,nav a:focus-visible{border-color:var(--rose);outline:none}
 <script>
 {
 const D = __DATA__;
+const S = __SUMMARY__;
+const H = __HERO__;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const best = D.find(a => a.pass) || D[0];
+document.getElementById('sum').innerHTML = S.map(t => `<li>${esc(t)}</li>`).join('');
+const best = D.find(a => a.subject === H) || D.find(a => a.pass) || D[0];
 if (best) document.getElementById('hero').innerHTML = best.views.map(v =>
   `<figure><img class="chk" src="${v.norm}" alt="${esc(best.subject)} at ${v.az} degrees"><figcaption>${v.az}°</figcaption></figure>`).join('') +
   `<figcaption style="grid-column:1/-1">“${esc(best.subject)}”: final exposure-matched views</figcaption>`;
@@ -167,6 +186,7 @@ document.getElementById('assets').innerHTML = D.map(a => {
   return `<section class="band asset" id="${a.id}"><div class="wrap">
   <div class="head"><h2>“${esc(a.subject)}”</h2>
   <span class="badge ${a.pass ? 'pass' : 'fail'}">${a.pass ? 'Passed all checks' : 'Failed: ' + esc(failed.join(', '))}</span></div>
+  ${a.notes.length ? `<ul class="notes">${a.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   <p class="mute">${a.attempts.length} multi-view attempt${a.attempts.length > 1 ? 's' : ''} (${a.attempts.map(t => `seed ${t.seed} ${t.pass ? '✓' : '✗'}`).join(', ')}) · total ${a.secs}s · multi-view ${a.mv_secs.map(s => Math.round(s) + 's').join(' + ')}</p>
 
   <h3>Steps 1–2 · SDXL candidates and their cutouts</h3>
