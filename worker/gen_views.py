@@ -76,9 +76,11 @@ def main() -> None:
     # 3) Reference -> 6 consistent views
     from .stages.multiview import AZIMUTHS, MultiView
 
-    reference = fit_on_canvas(ref_rgba, 768)
-    with stage("multiview", log["timings"]):
+    # 0.8 (not MV-Adapter's 0.9): wide objects grow in the 45/315 views and got cropped.
+    reference = fit_on_canvas(ref_rgba, 768, fill=0.8)
+    with stage("multiview_load", log["timings"]):
         mv = MultiView()
+    with stage("multiview_generate", log["timings"]):
         views = mv(reference, args.subject, seed=args.seed, steps=args.mv_steps)
     del mv; free_gpu()
 
