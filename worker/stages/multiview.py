@@ -75,8 +75,11 @@ class MultiView:
         from mvadapter.pipelines.pipeline_mvadapter_i2mv_sdxl import MVAdapterI2MVSDXLPipeline
         from mvadapter.schedulers.scheduling_shift_snr import ShiftSNRScheduler
 
-        vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix")
-        pipe = MVAdapterI2MVSDXLPipeline.from_pretrained("stabilityai/stable-diffusion-xl-base-1.0", vae=vae)
+        # Load the fp16 weight files directly (without variant/dtype it fetches and loads fp32).
+        vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=dtype)
+        pipe = MVAdapterI2MVSDXLPipeline.from_pretrained(
+            "stabilityai/stable-diffusion-xl-base-1.0", vae=vae, torch_dtype=dtype, variant="fp16"
+        )
         # Shift the noise schedule toward high noise: multi-view generation needs more
         # "global structure" steps, since 6 images must agree on one 3D shape.
         pipe.scheduler = ShiftSNRScheduler.from_scheduler(
@@ -84,7 +87,12 @@ class MultiView:
         )
         pipe.init_custom_adapter(num_views=len(AZIMUTHS))
         pipe.load_custom_adapter("huanngzh/mv-adapter", weight_name="mvadapter_i2mv_sdxl.safetensors")
-        pipe.to(device=device, dtype=dtype)
+        # 6 views x CFG = a batch of 12 through the UNet: ~15 GB if everything sits on the GPU,
+        # which on Windows silently spills into system RAM (very slow). Model CPU offload keeps
+        # only the component currently running on the GPU (text encoders -> UNet -> VAE).
+        pipe.enable_model_cpu_offload(device=device)
+        # cond_encoder (reference/camera adapter) is a plain attribute, not a registered
+        # pipeline component, so offload hooks don't manage it: keep it on the GPU (small).
         pipe.cond_encoder.to(device=device, dtype=dtype)
         pipe.vae.enable_slicing()  # decode the 6 views one at a time (less VRAM)
         self.pipe, self.device = pipe, device
