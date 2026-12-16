@@ -27,6 +27,14 @@ class Matter:
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),  # ImageNet stats
         ])
 
+    def to(self, device: str) -> "Matter":
+        """Park on CPU / bring back to GPU (BiRefNet is ~1.6 GB while running)."""
+        self.net.to(device)
+        self.device = device
+        if device == "cpu":
+            torch.cuda.empty_cache()
+        return self
+
     @torch.no_grad()
     def __call__(self, img: Image.Image) -> Image.Image:
         rgb = img.convert("RGB")

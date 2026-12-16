@@ -141,6 +141,17 @@ class MultiView:
         _sequential_cfg(pipe.unet, len(AZIMUTHS))
         self.pipe, self.device = pipe, device
 
+    def park(self) -> None:
+        """Move the GPU-resident parts to system RAM so another model (BiRefNet) can use
+        the card, without paying the ~28 s reload on the next retry."""
+        for m in (self.pipe.unet, self.pipe.vae, self.pipe.cond_encoder):
+            m.to("cpu")
+        torch.cuda.empty_cache()
+
+    def unpark(self) -> None:
+        for m in (self.pipe.unet, self.pipe.vae, self.pipe.cond_encoder):
+            m.to(self.device)
+
     def _encode_prompt(self, prompt: str):
         p = self.pipe
         p.text_encoder.to(self.device)
