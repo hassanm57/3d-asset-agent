@@ -32,6 +32,8 @@ def main() -> None:
     ap.add_argument("--mv-steps", type=int, default=50)
     ap.add_argument("--fill", type=float, default=0.7,
                     help="reference object size as a fraction of the MV-Adapter canvas (0.7: no cropping in tests)")
+    ap.add_argument("--retries", type=int, default=2,
+                    help="extra multi-view attempts with new seeds if QC fails")
     ap.add_argument("--out", default="outputs")
     args = ap.parse_args()
 
@@ -74,40 +76,64 @@ def main() -> None:
     ref_rgba = cutouts[best_i]
     cands[best_i].save(out / "reference.png")
     ref_rgba.save(out / "reference_rgba.png")
-    del matter; free_gpu()
+    matter.to("cpu")  # keep it loaded in RAM; it's needed again after each multi-view attempt
 
-    # 3) Reference -> 6 consistent views
+    # 3) Reference -> 6 consistent views, retrying with a new seed if QC fails
     from .stages.multiview import AZIMUTHS, MultiView
 
     # MV-Adapter picks its own output scale; with the barrel, fill 0.9 and 0.8 got the 45/315
     # views cropped while 0.7 passed (output size is not monotonic in fill). See setup-log.
     reference = fit_on_canvas(ref_rgba, 768, fill=args.fill)
+    reference.save(out / "reference_mv_input.png")
     with stage("multiview_load", log["timings"]):
         mv = MultiView()
-    with stage("multiview_generate", log["timings"]):
-        views = mv(reference, args.subject, seed=args.seed, steps=args.mv_steps)
-    del mv; free_gpu()
 
-    # 4) Matte views + consistency QC
-    with stage("matte_views", log["timings"]):
-        matter = Matter()
-        view_cut = {az: matter(v) for az, v in zip(AZIMUTHS, views)}
-    del matter; free_gpu()
+    attempts = []
+    for k in range(1 + args.retries):
+        mv_seed = args.seed + 1000 * k
+        mv.unpark()
+        with stage(f"multiview_generate_a{k}", log["timings"]):
+            views = mv(reference, args.subject, seed=mv_seed, steps=args.mv_steps)
+        mv.park()
+        # 4) Matte views + consistency QC
+        matter.to("cuda")
+        with stage(f"matte_views_a{k}", log["timings"]):
+            view_cut = {az: matter(v) for az, v in zip(AZIMUTHS, views)}
+        matter.to("cpu")
+        q = qc.multiview_consistency(view_cut, ref_rgba)
+        a_dir = out / "attempts" / f"a{k}_seed{mv_seed}"
+        (a_dir / "raw").mkdir(parents=True, exist_ok=True)
+        for az, v in zip(AZIMUTHS, views):
+            v.save(a_dir / "raw" / f"view_{az:03d}.png")  # straight from MV-Adapter, gray bg
+        failed = [c for c, ok in q["checks"].items() if not ok]
+        print(f"attempt {k} (seed {mv_seed}): {'PASS' if q['pass'] else 'FAIL ' + str(failed)}")
+        attempts.append({"seed": mv_seed, "qc": q, "views": view_cut, "dir": a_dir.name})
+        if q["pass"]:
+            break
+    del mv, matter; free_gpu()
+
+    # Keep the passing attempt, or the least-bad one (fewest failed checks, then best mirror IoU).
+    best = min(attempts, key=lambda a: (sum(not ok for ok in a["qc"]["checks"].values()),
+                                        -min(a["qc"]["mirror_iou"].values(), default=0)))
+    view_cut = best["views"]
+    log["attempts"] = [{"seed": a["seed"], "dir": a["dir"], "pass": a["qc"]["pass"],
+                        "checks": a["qc"]["checks"]} for a in attempts]
+    log["chosen_mv_seed"] = best["seed"]
+
     (out / "views_norm").mkdir(exist_ok=True)
     view_norm = {az: match_exposure(v, ref_rgba) for az, v in view_cut.items()}
     for az in AZIMUTHS:
         view_cut[az].save(out / "views" / f"view_{az:03d}.png")
         view_norm[az].save(out / "views_norm" / f"view_{az:03d}.png")
-    log["multiview_qc"] = qc.multiview_consistency(view_cut, ref_rgba)
+    log["multiview_qc"] = best["qc"]
     log["multiview_qc_normalized"] = qc.color_consistency(view_norm, ref_rgba)
-    ref_fit = reference
-    grid([ref_fit] + list(view_cut.values()) + [ref_fit] + list(view_norm.values()), cols=7,
+    grid([reference] + list(view_cut.values()) + [reference] + list(view_norm.values()), cols=7,
          labels=["reference"] + [f"raw az {a}" for a in AZIMUTHS]
          + ["reference"] + [f"exposure-matched az {a}" for a in AZIMUTHS]).save(out / "views_sheet.png")
 
     (out / "report.json").write_text(json.dumps(log, indent=2))
     q = log["multiview_qc"]
-    print(f"multi-view QC: {'PASS' if q['pass'] else 'FAIL'} {q['checks']} "
+    print(f"multi-view QC: {'PASS' if q['pass'] else 'FAIL'} (seed {best['seed']}) {q['checks']} "
           f"height_ratio={q['height_ratio']} mirror_iou={q['mirror_iou']} warnings={q['warnings']}")
     print("color per view (raw):       ", q["color"]["per_view"])
     print("color per view (normalized):", log["multiview_qc_normalized"]["per_view"])
