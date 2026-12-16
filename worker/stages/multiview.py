@@ -87,18 +87,32 @@ class MultiView:
         )
         pipe.init_custom_adapter(num_views=len(AZIMUTHS))
         pipe.load_custom_adapter("huanngzh/mv-adapter", weight_name="mvadapter_i2mv_sdxl.safetensors")
-        # 6 views x CFG = a batch of 12 through the UNet: ~15 GB if everything sits on the GPU,
-        # which on Windows silently spills into system RAM (very slow). Model CPU offload keeps
-        # only the component currently running on the GPU (text encoders -> UNet -> VAE).
-        # The adapter's new multi-view attention layers are created in fp32 after the fp16 load:
-        # cast everything to fp16 (still on CPU) before offloading takes over.
+        # The adapter's new multi-view attention layers are created in fp32 after the fp16 load.
         pipe.to(dtype=dtype)
-        pipe.enable_model_cpu_offload(device=device)
-        # cond_encoder (reference/camera adapter) is a plain attribute, not a registered
-        # pipeline component, so offload hooks don't manage it: keep it on the GPU (small).
+        # Memory: 6 views x CFG = a batch of 12 through the UNet, ~15 GB with everything on the
+        # GPU, which on Windows silently spills into system RAM (51 min instead of ~1-2).
+        # We can't use enable_model_cpu_offload: accelerate's hooks copy call kwargs, which
+        # breaks MV-Adapter's reference-feature cache (a dict filled during a UNet pass).
+        # Instead the two text encoders (~1.6 GB) live on the CPU and are only moved to the
+        # GPU briefly to encode the prompt; the UNet/VAE/adapter stay on the GPU.
+        pipe.unet.to(device)
+        pipe.vae.to(device)
         pipe.cond_encoder.to(device=device, dtype=dtype)
         pipe.vae.enable_slicing()  # decode the 6 views one at a time (less VRAM)
         self.pipe, self.device = pipe, device
+
+    def _encode_prompt(self, prompt: str):
+        p = self.pipe
+        p.text_encoder.to(self.device)
+        p.text_encoder_2.to(self.device)
+        embeds = p.encode_prompt(
+            prompt=prompt, device=self.device, num_images_per_prompt=1,
+            do_classifier_free_guidance=True, negative_prompt=NEGATIVE,
+        )
+        p.text_encoder.to("cpu")
+        p.text_encoder_2.to("cpu")
+        torch.cuda.empty_cache()
+        return embeds  # (prompt, negative, pooled, negative_pooled)
 
     @torch.no_grad()
     def __call__(self, reference: Image.Image, prompt: str, seed: int,
@@ -115,12 +129,22 @@ class MultiView:
         plucker = get_plucker_embeds_from_cameras_ortho(cameras.c2w, [1.1] * n, size)
         control = ((plucker + 1.0) / 2.0).clamp(0, 1)
 
-        return self.pipe(
-            prompt, height=size, width=size,
-            num_inference_steps=steps, guidance_scale=guidance,
-            num_images_per_prompt=n,
-            control_image=control, control_conditioning_scale=1.0,
-            reference_image=reference, reference_conditioning_scale=1.0,
-            negative_prompt=NEGATIVE,
-            generator=torch.Generator(self.device).manual_seed(seed),
-        ).images
+        pe, npe, ppe, nppe = self._encode_prompt(prompt)
+        # Detach the (CPU-resident) text encoders during generation so the pipeline infers
+        # its execution device from the GPU modules and never touches the encoders.
+        p = self.pipe
+        te1, te2 = p.text_encoder, p.text_encoder_2
+        p.text_encoder = p.text_encoder_2 = None
+        try:
+            return p(
+                prompt=None, height=size, width=size,
+                prompt_embeds=pe, negative_prompt_embeds=npe,
+                pooled_prompt_embeds=ppe, negative_pooled_prompt_embeds=nppe,
+                num_inference_steps=steps, guidance_scale=guidance,
+                num_images_per_prompt=n,
+                control_image=control, control_conditioning_scale=1.0,
+                reference_image=reference, reference_conditioning_scale=1.0,
+                generator=torch.Generator(self.device).manual_seed(seed),
+            ).images
+        finally:
+            p.text_encoder, p.text_encoder_2 = te1, te2
