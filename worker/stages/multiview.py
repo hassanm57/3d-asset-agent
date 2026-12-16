@@ -90,6 +90,9 @@ class MultiView:
         # 6 views x CFG = a batch of 12 through the UNet: ~15 GB if everything sits on the GPU,
         # which on Windows silently spills into system RAM (very slow). Model CPU offload keeps
         # only the component currently running on the GPU (text encoders -> UNet -> VAE).
+        # The adapter's new multi-view attention layers are created in fp32 after the fp16 load:
+        # cast everything to fp16 (still on CPU) before offloading takes over.
+        pipe.to(dtype=dtype)
         pipe.enable_model_cpu_offload(device=device)
         # cond_encoder (reference/camera adapter) is a plain attribute, not a registered
         # pipeline component, so offload hooks don't manage it: keep it on the GPU (small).
