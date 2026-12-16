@@ -69,6 +69,45 @@ def _camera_helpers():
     return camera.get_orthogonal_camera, geometry.get_plucker_embeds_from_cameras_ortho
 
 
+def _split_batch(obj, sl: slice, full: int):
+    """Slice every tensor whose first dim is the full CFG batch; recurse into dicts/lists."""
+    if torch.is_tensor(obj):
+        return obj[sl] if obj.dim() > 0 and obj.shape[0] == full else obj
+    if isinstance(obj, dict):
+        return {k: _split_batch(v, sl, full) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_split_batch(v, sl, full) for v in obj)
+    return obj
+
+
+def _sequential_cfg(unet, num_views: int) -> None:
+    """Run the UNet's classifier-free-guidance batch in two halves.
+
+    With CFG the pipeline stacks [6 unconditional views, 6 conditional views] into one
+    batch of 12. Activation memory scales with batch size, so 12 at once peaked at
+    13.7 GiB and (with PyTorch's cache) overflowed the 16 GB card into system RAM.
+    Running the halves one after another gives identical math (each half still holds
+    all 6 views, so multi-view attention sees the full set) at roughly half the
+    activation memory. Compute is the same; only parallelism is lost."""
+    original = unet.forward
+    full = 2 * num_views
+
+    def forward(sample, *args, **kwargs):
+        if sample.shape[0] != full:
+            return original(sample, *args, **kwargs)  # e.g. the 1-image reference pass
+        outs = []
+        for sl in (slice(0, num_views), slice(num_views, full)):
+            out = original(sample[sl], *_split_batch(args, sl, full), **_split_batch(kwargs, sl, full))
+            outs.append(out[0] if isinstance(out, tuple) else out.sample)
+        merged = torch.cat(outs)
+        if kwargs.get("return_dict", True):
+            from diffusers.models.unets.unet_2d_condition import UNet2DConditionOutput
+            return UNet2DConditionOutput(sample=merged)
+        return (merged,)
+
+    unet.forward = forward
+
+
 class MultiView:
     def __init__(self, device: str = "cuda", dtype=torch.float16):
         from diffusers import AutoencoderKL
@@ -99,6 +138,7 @@ class MultiView:
         pipe.vae.to(device)
         pipe.cond_encoder.to(device=device, dtype=dtype)
         pipe.vae.enable_slicing()  # decode the 6 views one at a time (less VRAM)
+        _sequential_cfg(pipe.unet, len(AZIMUTHS))
         self.pipe, self.device = pipe, device
 
     def _encode_prompt(self, prompt: str):
