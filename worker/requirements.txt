@@ -7,3 +7,18 @@ safetensors>=0.4
 sentencepiece
 protobuf
 pillow
+
+# Background removal (BiRefNet) + multi-view (MV-Adapter) + QC
+timm
+kornia
+einops
+peft
+omegaconf
+opencv-python
+scikit-image
+scipy
+trimesh
+# MV-Adapter itself (Apache-2.0 code), installed from a clone WITHOUT its full
+# dependency list (which pulls nvdiffrast/open3d/cvcuda, not needed for image->multiview):
+#   git clone https://github.com/huanngzh/MV-Adapter third_party/MV-Adapter
+#   uv pip install --no-deps -e third_party/MV-Adapter
