@@ -70,8 +70,41 @@ def _iou(a: np.ndarray, b: np.ndarray) -> float:
     return float((a & b).sum() / max(1, (a | b).sum()))
 
 
-def multiview_consistency(views: dict[int, Image.Image]) -> dict:
-    """`views`: azimuth (deg) -> RGBA view. Returns per-check values and pass/fail."""
+def _fg_lab_median(rgba: Image.Image) -> np.ndarray:
+    from skimage.color import rgb2lab
+
+    a = np.array(rgba)
+    px = a[a[:, :, 3] > 200][:, :3]
+    return np.median(rgb2lab(px[None].astype(np.float64) / 255.0)[0], axis=0)
+
+
+def color_consistency(views: dict[int, Image.Image], reference: Image.Image) -> dict:
+    """Compare each view's median foreground color to the reference, in CIELAB.
+
+    CIELAB splits color into lightness L (0-100) and chroma a/b (hue + saturation), where
+    distances roughly match human perception. We separate the two because they mean
+    different things here:
+      - chroma (a,b) drift  -> the views disagree about the *material*  (hard fail)
+      - lightness L drift   -> baked-in directional *lighting*: one side lit, one in shadow
+                               (warning; exposure normalization can reduce it)
+    """
+    ref = _fg_lab_median(reference)
+    per = {}
+    for az, v in views.items():
+        lab = _fg_lab_median(v)
+        per[str(az)] = {"dL": round(float(lab[0] - ref[0]), 1),
+                        "dE_chroma": round(float(np.linalg.norm(lab[1:] - ref[1:])), 1)}
+    return {
+        "reference_lab": [round(float(x), 1) for x in ref],
+        "per_view": per,
+        "material_consistent": all(p["dE_chroma"] <= 8.0 for p in per.values()),
+        "lighting_consistent": all(abs(p["dL"]) <= 12.0 for p in per.values()),
+    }
+
+
+def multiview_consistency(views: dict[int, Image.Image], reference: Image.Image | None = None) -> dict:
+    """`views`: azimuth (deg) -> RGBA view; `reference`: RGBA reference cutout.
+    Returns per-check values and pass/fail. Lighting drift is reported as a warning only."""
     masks = {az: _mask(v) for az, v in views.items()}
     per_view = {az: mask_stats(v) for az, v in views.items()}
     heights = [s["bbox_h"] for s in per_view.values() if "bbox_h" in s]
@@ -87,10 +120,19 @@ def multiview_consistency(views: dict[int, Image.Image]) -> dict:
         "height_consistent": height_ratio <= 1.10,
         "mirror_silhouettes": all(v >= 0.80 for v in mirror.values()),
     }
+    warnings = []
+    color = None
+    if reference is not None:
+        color = color_consistency(views, reference)
+        checks["material_consistent"] = color["material_consistent"]
+        if not color["lighting_consistent"]:
+            warnings.append("lighting differs between views (baked-in shading)")
     return {
         "pass": all(checks.values()),
         "checks": checks,
+        "warnings": warnings,
         "height_ratio": round(height_ratio, 3),
         "mirror_iou": mirror,
+        "color": color,
         "per_view": {str(k): v for k, v in per_view.items()},
     }
