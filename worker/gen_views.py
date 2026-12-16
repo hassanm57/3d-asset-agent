@@ -30,11 +30,12 @@ def main() -> None:
     ap.add_argument("--candidates", type=int, default=4)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--mv-steps", type=int, default=50)
+    ap.add_argument("--fill", type=float, default=0.8, help="reference object size as a fraction of the MV-Adapter canvas")
     ap.add_argument("--out", default="outputs")
     args = ap.parse_args()
 
     slug = "_".join(args.subject.lower().split())[:48]
-    out = Path(args.out) / slug
+    out = Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.8 else ""))
     (out / "candidates").mkdir(parents=True, exist_ok=True)
     (out / "views").mkdir(exist_ok=True)
     log: dict = {"subject": args.subject, "timings": {}}
@@ -78,7 +79,7 @@ def main() -> None:
     from .stages.multiview import AZIMUTHS, MultiView
 
     # 0.8 (not MV-Adapter's 0.9): wide objects grow in the 45/315 views and got cropped.
-    reference = fit_on_canvas(ref_rgba, 768, fill=0.8)
+    reference = fit_on_canvas(ref_rgba, 768, fill=args.fill)
     with stage("multiview_load", log["timings"]):
         mv = MultiView()
     with stage("multiview_generate", log["timings"]):
@@ -97,7 +98,7 @@ def main() -> None:
         view_norm[az].save(out / "views_norm" / f"view_{az:03d}.png")
     log["multiview_qc"] = qc.multiview_consistency(view_cut, ref_rgba)
     log["multiview_qc_normalized"] = qc.color_consistency(view_norm, ref_rgba)
-    ref_fit = fit_on_canvas(ref_rgba, 768, fill=0.8)
+    ref_fit = reference
     grid([ref_fit] + list(view_cut.values()) + [ref_fit] + list(view_norm.values()), cols=7,
          labels=["reference"] + [f"raw az {a}" for a in AZIMUTHS]
          + ["reference"] + [f"exposure-matched az {a}" for a in AZIMUTHS]).save(out / "views_sheet.png")
