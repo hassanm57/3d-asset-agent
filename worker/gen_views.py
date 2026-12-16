@@ -1,0 +1,104 @@
+"""Prompt -> clean reference image -> 6 consistent views -> background removed.
+
+Runs one model at a time so each gets the full 16 GB card:
+    SDXL (N candidates) -> BiRefNet (matte + score, pick best)
+    -> MV-Adapter (6 views) -> BiRefNet (matte views) -> consistency QC
+
+Usage (on the GPU PC, from C:\\Users\\dell\\t3d):
+    .venv\\Scripts\\python.exe -m worker.gen_views "medieval wooden barrel with iron bands"
+
+Outputs in outputs/<slug>/:
+    candidates/cand_<seed>.png + _rgba.png   all SDXL candidates and their cutouts
+    reference.png / reference_rgba.png       the chosen candidate
+    views/view_<azimuth>.png                 RGBA views, background removed
+    candidates_sheet.png, views_sheet.png    contact sheets for quick review
+    report.json                              scores, QC checks, timings, VRAM
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+from .stages import qc
+from .stages.utils import fit_on_canvas, free_gpu, grid, stage
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("subject")
+    ap.add_argument("--candidates", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--mv-steps", type=int, default=50)
+    ap.add_argument("--out", default="outputs")
+    args = ap.parse_args()
+
+    slug = "_".join(args.subject.lower().split())[:48]
+    out = Path(args.out) / slug
+    (out / "candidates").mkdir(parents=True, exist_ok=True)
+    (out / "views").mkdir(exist_ok=True)
+    log: dict = {"subject": args.subject, "timings": {}}
+    seeds = [args.seed + i for i in range(args.candidates)]
+
+    # 1) Text -> N reference candidates
+    from .stages.t2i import TextToImage
+
+    with stage("t2i", log["timings"]):
+        t2i = TextToImage()
+        cands = t2i(args.subject, seeds)
+    del t2i; free_gpu()
+
+    # 2) Matte candidates, score, pick the best
+    from .stages.matte import Matter
+
+    with stage("matte_candidates", log["timings"]):
+        matter = Matter()
+        cutouts = [matter(c) for c in cands]
+    scored = []
+    for s, img, cut in zip(seeds, cands, cutouts):
+        img.save(out / "candidates" / f"cand_{s}.png")
+        cut.save(out / "candidates" / f"cand_{s}_rgba.png")
+        scored.append({"seed": s, **qc.mask_stats(cut)})
+    best_i = max(range(len(scored)), key=lambda i: scored[i]["score"])
+    log["candidates"] = scored
+    log["chosen_seed"] = seeds[best_i]
+    grid(cutouts, cols=len(cutouts),
+         labels=[f"seed {c['seed']}  {c['score']:+.2f}  {c['reason']}" for c in scored]
+         ).save(out / "candidates_sheet.png")
+    print(f"chosen seed {seeds[best_i]}: {scored[best_i]['reason']}")
+    if not scored[best_i]["ok"]:
+        print("WARNING: no candidate passed all checks; continuing with the best one")
+
+    ref_rgba = cutouts[best_i]
+    cands[best_i].save(out / "reference.png")
+    ref_rgba.save(out / "reference_rgba.png")
+    del matter; free_gpu()
+
+    # 3) Reference -> 6 consistent views
+    from .stages.multiview import AZIMUTHS, MultiView
+
+    reference = fit_on_canvas(ref_rgba, 768)
+    with stage("multiview", log["timings"]):
+        mv = MultiView()
+        views = mv(reference, args.subject, seed=args.seed, steps=args.mv_steps)
+    del mv; free_gpu()
+
+    # 4) Matte views + consistency QC
+    with stage("matte_views", log["timings"]):
+        matter = Matter()
+        view_cut = {az: matter(v) for az, v in zip(AZIMUTHS, views)}
+    del matter; free_gpu()
+    for az, v in view_cut.items():
+        v.save(out / "views" / f"view_{az:03d}.png")
+    log["multiview_qc"] = qc.multiview_consistency(view_cut)
+    grid([reference] + list(view_cut.values()), cols=7,
+         labels=["reference"] + [f"az {a}" for a in AZIMUTHS]).save(out / "views_sheet.png")
+
+    (out / "report.json").write_text(json.dumps(log, indent=2))
+    q = log["multiview_qc"]
+    print(f"multi-view QC: {'PASS' if q['pass'] else 'FAIL'} {q['checks']} "
+          f"height_ratio={q['height_ratio']} mirror_iou={q['mirror_iou']}")
+    print(f"saved {out.resolve()}")
+
+
+if __name__ == "__main__":
+    main()
