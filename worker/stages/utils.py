@@ -27,8 +27,12 @@ def stage(name: str, log: dict):
     log[name] = {
         "seconds": round(time.perf_counter() - t0, 1),
         "peak_vram_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        # Reserved = what PyTorch holds from the driver (allocated + cache). If this nears the
+        # card's size, Windows' sysmem fallback may be spilling to system RAM (huge slowdown).
+        "peak_reserved_gib": round(torch.cuda.max_memory_reserved() / 2**30, 2),
     }
-    print(f"[{name}] {log[name]['seconds']}s, peak {log[name]['peak_vram_gib']} GiB")
+    print(f"[{name}] {log[name]['seconds']}s, peak {log[name]['peak_vram_gib']} GiB "
+          f"(reserved {log[name]['peak_reserved_gib']} GiB)")
 
 
 def on_background(rgba: Image.Image, color=(128, 128, 128)) -> Image.Image:
