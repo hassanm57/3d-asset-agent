@@ -86,7 +86,7 @@ class MultiView:
         pipe.load_custom_adapter("huanngzh/mv-adapter", weight_name="mvadapter_i2mv_sdxl.safetensors")
         pipe.to(device=device, dtype=dtype)
         pipe.cond_encoder.to(device=device, dtype=dtype)
-        pipe.enable_vae_slicing()
+        pipe.vae.enable_slicing()  # decode the 6 views one at a time (less VRAM)
         self.pipe, self.device = pipe, device
 
     @torch.no_grad()
