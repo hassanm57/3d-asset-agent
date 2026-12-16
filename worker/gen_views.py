@@ -16,19 +16,12 @@ Outputs in outputs/<slug>/:
     report.json                              scores, QC checks, timings, VRAM
 """
 
-import os
+import argparse
+import json
+from pathlib import Path
 
-# Must be set before CUDA initializes. The multi-view step reserved 16.7 GiB for 13.7 GiB of
-# live tensors (cache fragmentation) and spilled into system RAM. Returning cached blocks
-# earlier and not splitting big blocks keeps the reserved pool closer to what's in use.
-os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "garbage_collection_threshold:0.6,max_split_size_mb:256")
-
-import argparse  # noqa: E402
-import json  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-from .stages import qc  # noqa: E402
-from .stages.utils import fit_on_canvas, free_gpu, grid, match_exposure, stage  # noqa: E402
+from .stages import qc
+from .stages.utils import fit_on_canvas, free_gpu, grid, match_exposure, stage
 
 
 def main() -> None:
