@@ -8,13 +8,17 @@ import torch
 from PIL import Image
 from torchvision import transforms
 
+BIREFNET_REVISION = "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4"
+
 
 class Matter:
     def __init__(self, device: str = "cuda"):
         from transformers import AutoModelForImageSegmentation
 
+        # trust_remote_code runs Python from the model repo, so pin the exact revision
+        # we downloaded: a later (possibly malicious) push can't change what we execute.
         self.net = AutoModelForImageSegmentation.from_pretrained(
-            "ZhengPeng7/BiRefNet", trust_remote_code=True
+            "ZhengPeng7/BiRefNet", trust_remote_code=True, revision=BIREFNET_REVISION
         ).to(device).eval().half()
         self.device = device
         self.tf = transforms.Compose([
