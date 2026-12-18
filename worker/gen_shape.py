@@ -41,9 +41,13 @@ def mesh_arrays(mesh):
     return np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces, np.int64)
 
 
-def calibrate(v, f, masks: dict[int, np.ndarray], step: int = 5) -> dict:
-    """Search mesh yaw offset, rotation direction and mirror that best explain all 6 masks.
+def calibrate(v, f, masks: dict[int, np.ndarray], step: int = 5, full: bool = False) -> dict:
+    """Find the mesh yaw that best explains all 6 masks.
 
+    Default: the known convention (same rotation direction, no mirror) with a +-30 deg yaw refinement.
+    full=True searches every offset, both directions and mirroring. Use that only for diagnosis:
+    near-symmetric objects (the potion) fit a back-to-front flipped pose equally well, which would
+    paint the front's colours on the back.
     Masks are compared after height normalisation + best horizontal shift (render.register).
     """
     cache: dict = {}
@@ -56,13 +60,13 @@ def calibrate(v, f, masks: dict[int, np.ndarray], step: int = 5) -> dict:
 
     small = {a: m[::3, ::3] for a, m in masks.items()}  # 768 -> 256, enough for the search
     best = None
-    for mirror in (False, True):
-        for sign in (1, -1):
-            for off in range(0, 360, step):
-                ious = {a: R.register(sil(off + sign * a, mirror), small[a], size=160)[0] for a in AZ}
-                score = float(np.mean(list(ious.values())))
-                if best is None or score > best["mean_iou"]:
-                    best = {"offset": off, "sign": sign, "mirror": mirror, "mean_iou": score}
+    combos = ([(m, sg, o) for m in (False, True) for sg in (1, -1) for o in range(0, 360, step)] if full
+              else [(False, 1, o % 360) for o in range(-30, 31, step)])
+    for mirror, sign, off in combos:
+        ious = {a: R.register(sil(off + sign * a, mirror), small[a], size=160)[0] for a in AZ}
+        score = float(np.mean(list(ious.values())))
+        if best is None or score > best["mean_iou"]:
+            best = {"offset": off, "sign": sign, "mirror": mirror, "mean_iou": score}
     # final scores at full resolution
     ious = {a: R.register(R.silhouette(v, f, mesh_angle(best, a), res=512, mirror=best["mirror"]),
                           masks[a], size=384)[0] for a in AZ}
@@ -140,7 +144,11 @@ def overlay(mesh_sil: np.ndarray, mask: np.ndarray) -> Image.Image:
     """Green = both agree, red = only in the image, blue = only in the mesh."""
     _, fm, fi, dx = R.register(mesh_sil, mask, size=384)
     a, b = np.roll(fm.warp(mesh_sil), dx, axis=1), fi.warp(mask)
-    img = np.full((384, 384, 3), 28, np.uint8)
+    xs = np.nonzero((a | b).any(axis=0))[0]
+    w = max(384, xs.max() + 1 - xs.min() + 16)
+    x0 = max(0, (xs.min() + xs.max()) // 2 - w // 2)
+    a, b = a[:, x0:x0 + w], b[:, x0:x0 + w]
+    img = np.full(a.shape + (3,), 28, np.uint8)
     img[a & b] = (70, 200, 110)
     img[b & ~a] = (230, 70, 70)
     img[a & ~b] = (80, 140, 255)
@@ -160,6 +168,8 @@ def main() -> None:
     ap.add_argument("--variant", default="standard", choices=["standard", "turbo"])
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--max-faces", type=int, default=150_000)
+    ap.add_argument("--full-search", action="store_true",
+                    help="calibrate over every yaw, both directions and mirroring (diagnostic)")
     ap.add_argument("--reuse", action="store_true",
                     help="reuse shape/mesh_raw_left*.glb from an earlier run instead of regenerating")
     args = ap.parse_args()
@@ -201,7 +211,7 @@ def process(run: Path, gen, args, load_t: dict) -> None:
             mesh = clean(raw, args.max_faces)
         v, f = mesh_arrays(mesh)
         t0 = time.time()
-        cal = calibrate(v, f, masks)
+        cal = calibrate(v, f, masks, full=args.full_search)
         cal["seconds"] = round(time.time() - t0, 1)
         trial = {"left_az": left, "faces": int(len(f)), "vertices": int(len(v)),
                  "watertight": bool(mesh.is_watertight), "calibration": cal}
@@ -214,7 +224,8 @@ def process(run: Path, gen, args, load_t: dict) -> None:
         old = out / "shape_report.json"
         if old.exists():
             prev = json.loads(old.read_text())["timings"]
-            log["timings"] = {**{k: x for k, x in prev.items() if k.startswith("shape_load") or k.startswith("shape_generate")}, **log["timings"]}
+            log["timings"] = {**{k: x for k, x in prev.items()
+                                 if k == "shape_load" or k in {f"shape_generate_left{t}" for t in trials}}, **log["timings"]}
 
     left, mesh, cal = best
     log["chosen_left_az"] = left

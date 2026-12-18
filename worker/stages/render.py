@@ -28,13 +28,19 @@ def view_coords(v: np.ndarray, azimuth: float, mirror: bool = False) -> np.ndarr
     return p
 
 
+def auto_extent(v: np.ndarray) -> float:
+    """Half-size of a frame that holds the mesh at every azimuth (turntable radius or height)."""
+    return 1.05 * float(max(np.sqrt(v[:, 0] ** 2 + v[:, 2] ** 2).max(), np.abs(v[:, 1]).max()))
+
+
 def to_pixels(p: np.ndarray, res: int, half_extent: float = 1.1) -> np.ndarray:
     s = res / (2 * half_extent)
     return np.stack([res / 2 + p[:, 0] * s, res / 2 - p[:, 1] * s], axis=1)
 
 
-def silhouette(v: np.ndarray, f: np.ndarray, azimuth: float, res: int = 256, mirror: bool = False) -> np.ndarray:
-    px = to_pixels(view_coords(v, azimuth, mirror), res)
+def silhouette(v: np.ndarray, f: np.ndarray, azimuth: float, res: int = 256, mirror: bool = False,
+               half_extent: float | None = None) -> np.ndarray:
+    px = to_pixels(view_coords(v, azimuth, mirror), res, half_extent or auto_extent(v))
     tris = np.round(px[f] * 16).astype(np.int32)  # 4 bits of sub-pixel precision
     img = np.zeros((res, res), np.uint8)
     cv2.fillPoly(img, list(tris), 255, lineType=cv2.LINE_8, shift=4)
@@ -44,10 +50,10 @@ def silhouette(v: np.ndarray, f: np.ndarray, azimuth: float, res: int = 256, mir
 
 
 def face_id_buffer(v: np.ndarray, f: np.ndarray, azimuth: float, res: int = 512,
-                   mirror: bool = False, half_extent: float = 1.1) -> np.ndarray:
+                   mirror: bool = False, half_extent: float | None = None) -> np.ndarray:
     """int32 image: index of the visible face per pixel, -1 for background."""
     p = view_coords(v, azimuth, mirror)
-    px = to_pixels(p, res, half_extent)
+    px = to_pixels(p, res, half_extent or auto_extent(v))
     depth = p[f, 2].mean(axis=1)
     order = np.argsort(depth)  # far (small z) first, near last overwrites
     tris = np.round(px[f] * 16).astype(np.int32)
@@ -109,16 +115,19 @@ class Fit:
     Horizontal placement starts at the mask's centroid and is refined by `register`.
     """
 
+    WIDE = 4  # canvas is size x 4*size so wide objects (crates, swords lying down) never get clipped
+
     def __init__(self, mask: np.ndarray, size: int = 256, fill: float = 0.86):
         ys, xs = np.nonzero(mask)
         self.size = size
         self.s = fill * size / max(1, ys.max() + 1 - ys.min())
         self.oy = (1 - fill) / 2 * size - ys.min() * self.s
-        self.ox = size / 2 - xs.mean() * self.s
+        self.ox = self.WIDE * size / 2 - xs.mean() * self.s
 
     def warp(self, mask: np.ndarray, dx: float = 0.0) -> np.ndarray:
         m = np.float32([[self.s, 0, self.ox + dx], [0, self.s, self.oy]])
-        out = cv2.warpAffine(mask.astype(np.uint8) * 255, m, (self.size, self.size), flags=cv2.INTER_AREA)
+        out = cv2.warpAffine(mask.astype(np.uint8) * 255, m, (self.WIDE * self.size, self.size),
+                             flags=cv2.INTER_AREA)
         return out > 127
 
 
