@@ -34,6 +34,9 @@ def main() -> None:
                     help="reference object size as a fraction of the MV-Adapter canvas (0.7: no cropping in tests)")
     ap.add_argument("--retries", type=int, default=2,
                     help="extra multi-view attempts with new seeds if QC fails")
+    ap.add_argument("--view", choices=["three_quarter", "front"], default="three_quarter",
+                    help="reference camera asked of SDXL; MV-Adapter expects 'front'")
+    ap.add_argument("--negative", default="", help="extra SDXL negative prompt terms")
     ap.add_argument("--out", default="outputs")
     args = ap.parse_args()
 
@@ -41,7 +44,7 @@ def main() -> None:
     out = Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.7 else ""))
     (out / "candidates").mkdir(parents=True, exist_ok=True)
     (out / "views").mkdir(exist_ok=True)
-    log: dict = {"subject": args.subject, "timings": {}}
+    log: dict = {"subject": args.subject, "view": args.view, "negative": args.negative, "timings": {}}
     seeds = [args.seed + i for i in range(args.candidates)]
 
     # 1) Text -> N reference candidates
@@ -49,7 +52,7 @@ def main() -> None:
 
     with stage("t2i", log["timings"]):
         t2i = TextToImage()
-        cands = t2i(args.subject, seeds)
+        cands = t2i(args.subject, seeds, view=args.view, extra_negative=args.negative)
     del t2i; free_gpu()
 
     # 2) Matte candidates, score, pick the best
