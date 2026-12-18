@@ -79,3 +79,48 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu128
 .venv\Scripts\python.exe check_gpu.py
 ```
+
+## 2026-12-18: Phase 2, multi-view images → 3D mesh (`worker/gen_shape.py`)
+
+**Model:** Hunyuan3D-2mv (`tencent/Hunyuan3D-2mv`, `hunyuan3d-dit-v2-mv`, fp16). It takes front/left/back/right cut-outs, encodes them with DINOv2, runs a flow-matching DiT to produce shape latents, and extracts the mesh with marching cubes on an octree grid.
+**Licence:** Tencent Hunyuan non-commercial / community licence, which excludes the EU, UK and South Korea. It's fine for learning, but swap the backend before any commercial use.
+
+**Install (native Windows, no compiling):**
+- Clone `Tencent/Hunyuan3D-2` (f8db630) into `third_party/`.
+- Run `uv pip install pymeshlab pygltflib xatlas`.
+- Install the package with `uv pip install --no-deps -e third_party\Hunyuan3D-2`.
+
+**Problems hit and fixes:**
+- **Hunyuan's DINOv2 weights don't load with transformers 5.27.** The newer transformers renamed the attention layers and split the SwiGLU `weights_in` into `gate_proj`/`up_proj`. `shape.py` remaps the keys at load time, using the same rules as transformers' own `conversion_mapping["Dinov2Model"]`.
+- **An SSH drop killed a long run.** Jobs now start detached through WMI (`tools/gpujob.sh`) and log to `logs\<name>.log`.
+- **"left" is our 90° view.** Hunyuan's "left" puts the camera at the object's own left, so the face points to image-left. This was checked against Hunyuan's example inputs. Silhouettes can't decide it, because the 90° and 270° outlines are mirror images (both mappings scored 0.8543).
+
+**Shape check:**
+- The mesh outline from each of our 6 cameras is compared with the view's mask (IoU).
+- Outlines are lined up by height, which stays the same from every angle at elevation 0, plus the best sideways shift.
+- The 45° and 315° views are never given to Hunyuan, so they act as a held-out test.
+- The yaw search is limited to ±30° around the known direction. A full search flipped the nearly symmetric potion back to front.
+
+**Colour:** each triangle takes its colour from the views that see it, weighted by cos⁴ of the angle to the camera. Triangles no view sees copy their neighbours. Colours are stored as vertex colours in a GLB.
+
+| Asset | Mean IoU (6 views) | Held-out IoU (45/315) | Triangles seen by a view |
+|---|---|---|---|
+| Crate | 0.946 | 0.968 | 53% |
+| Barrel | 0.898 | 0.939 | 74% |
+| Potion | 0.897 | 0.840 | 86% |
+| Knight | 0.860 | 0.819 | 66% |
+
+**Time and memory:**
+- Model load: about 30 s.
+- Generation: about 74 s at 50 steps with octree resolution 380, peaking at 5.68 GiB VRAM.
+- Cleanup (floaters, degenerate faces, cap at 150k faces): 15–60 s on the CPU.
+- Colour and renders: about 15 s on the CPU.
+- A full run from sentence to coloured mesh takes about 4–5 min.
+
+**Things seen:**
+- Thin parts score lowest (the blade, the coat tips).
+- Hunyuan cut the crate's grille as real holes.
+- The barrel's two different stands were merged into one shape.
+- Shine and baked lighting from the views get painted on as colour.
+
+**Reproduce:** `tools/gpujob.sh start shape worker.gen_shape outputs\<run> [more runs]`. Use `--reuse` to re-measure saved meshes and `--left-az auto` to try both mappings.
