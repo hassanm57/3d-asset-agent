@@ -19,9 +19,47 @@ MODEL = "tencent/Hunyuan3D-2mv"
 SUBFOLDERS = {"standard": "hunyuan3d-dit-v2-mv", "turbo": "hunyuan3d-dit-v2-mv-turbo"}
 
 
+def _remap_dinov2_keys(sd: dict) -> dict:
+    """Hunyuan's checkpoint stores DINOv2 in transformers-4 layout; transformers 5 renamed it.
+
+    Same rules as transformers' own conversion_mapping["Dinov2Model"]: attention q/k/v/o renames,
+    and the fused SwiGLU input matrix `weights_in` is split in half (dim 0) into gate, then up.
+    """
+    if not any(".attention.attention.query." in k or ".mlp.weights_in." in k for k in sd):
+        return sd
+    out = {}
+    for k, v in sd.items():
+        if ".mlp.weights_in." in k:
+            gate, up = v.chunk(2, dim=0)
+            out[k.replace("mlp.weights_in.", "mlp.gate_proj.")] = gate
+            out[k.replace("mlp.weights_in.", "mlp.up_proj.")] = up
+            continue
+        k = (k.replace("attention.attention.query", "attention.q_proj")
+              .replace("attention.attention.key", "attention.k_proj")
+              .replace("attention.attention.value", "attention.v_proj")
+              .replace("attention.output.dense", "attention.o_proj")
+              .replace("mlp.weights_out", "mlp.down_proj"))
+        out[k] = v
+    return out
+
+
+def _patch_conditioner_loading() -> None:
+    import hy3dgen.shapegen.models.conditioner as cond
+
+    for name in ("SingleImageEncoder", "DualImageEncoder"):
+        cls = getattr(cond, name, None)
+        if cls is None or getattr(cls, "_t3d_patched", False):
+            continue
+        orig = cls.load_state_dict
+        cls.load_state_dict = lambda self, sd, *a, _o=orig, **kw: _o(self, _remap_dinov2_keys(sd), *a, **kw)
+        cls._t3d_patched = True
+
+
 class ShapeGen:
     def __init__(self, variant: str = "standard", device: str = "cuda"):
         from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+
+        _patch_conditioner_loading()
 
         self.pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
             MODEL, subfolder=SUBFOLDERS[variant], variant="fp16", device=device,
