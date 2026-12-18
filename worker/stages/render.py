@@ -38,6 +38,8 @@ def silhouette(v: np.ndarray, f: np.ndarray, azimuth: float, res: int = 256, mir
     tris = np.round(px[f] * 16).astype(np.int32)  # 4 bits of sub-pixel precision
     img = np.zeros((res, res), np.uint8)
     cv2.fillPoly(img, list(tris), 255, lineType=cv2.LINE_8, shift=4)
+    # sub-pixel triangles can leave pinholes; a 3x3 close removes them without moving the outline
+    img = cv2.morphologyEx(img, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     return img > 0
 
 
@@ -96,6 +98,50 @@ def normalize_mask(mask: np.ndarray, size: int = 256, fill: float = 0.9) -> np.n
     y0, x0 = (size - crop.shape[0]) // 2, (size - crop.shape[1]) // 2
     out[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
     return out > 127
+
+
+class Fit:
+    """Maps a mask's pixels onto a shared canvas: canvas = orig * s + (ox, oy).
+
+    Scale comes from the vertical extent only. For cameras orbiting the vertical axis at elevation 0,
+    an object's height in the image is the same from every azimuth, so height is the one invariant
+    we can register on. Width (blades, capes) changes with angle; bbox centres drift with it.
+    Horizontal placement starts at the mask's centroid and is refined by `register`.
+    """
+
+    def __init__(self, mask: np.ndarray, size: int = 256, fill: float = 0.86):
+        ys, xs = np.nonzero(mask)
+        self.size = size
+        self.s = fill * size / max(1, ys.max() + 1 - ys.min())
+        self.oy = (1 - fill) / 2 * size - ys.min() * self.s
+        self.ox = size / 2 - xs.mean() * self.s
+
+    def warp(self, mask: np.ndarray, dx: float = 0.0) -> np.ndarray:
+        m = np.float32([[self.s, 0, self.ox + dx], [0, self.s, self.oy]])
+        out = cv2.warpAffine(mask.astype(np.uint8) * 255, m, (self.size, self.size), flags=cv2.INTER_AREA)
+        return out > 127
+
+
+def register(mesh_mask: np.ndarray, image_mask: np.ndarray, size: int = 256, max_shift: float = 0.12):
+    """Height-normalise both masks and find the horizontal shift of the mesh that best overlaps.
+
+    Returns (iou, mesh_fit, image_fit, dx) with dx in canvas pixels applied to the mesh.
+    """
+    fm, fi = Fit(mesh_mask, size), Fit(image_mask, size)
+    target = fi.warp(image_mask)
+    base = fm.warp(mesh_mask)
+    best = (-1.0, 0)
+    lim = int(max_shift * size)
+    for dx in range(-lim, lim + 1, 2):
+        shifted = np.roll(base, dx, axis=1)
+        if dx > 0:
+            shifted[:, :dx] = False
+        elif dx < 0:
+            shifted[:, dx:] = False
+        score = iou(shifted, target)
+        if score > best[0]:
+            best = (score, dx)
+    return best[0], fm, fi, best[1]
 
 
 def iou(a: np.ndarray, b: np.ndarray) -> float:

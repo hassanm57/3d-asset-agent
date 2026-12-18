@@ -4,9 +4,11 @@ Usage (on the GPU PC, from C:\\Users\\dell\\t3d), after gen_views:
     .venv\\Scripts\\python.exe -m worker.gen_shape outputs/<run_dir>
 
 Steps
-  1. Feed 4 of our 6 views to Hunyuan3D-2mv as front / left / back / right. Hunyuan defines "left"
-     as "front rotated clockwise 90 deg"; whether that is our 90 or 270 is tested, not assumed
-     (--left-az auto runs both and keeps the mesh whose silhouettes match better).
+  1. Feed 4 of our 6 views to Hunyuan3D-2mv as front / left / back / right. Hunyuan's "left" is the
+     camera at the character's own left (face points to image-left), which is our MV-Adapter 90.
+     Found by comparing Hunyuan's example inputs with our views; silhouettes can't decide it,
+     because a 90 outline is the mirror of the 270 one (both mappings scored 0.8543 on the knight).
+     --left-az auto still runs both for experiments.
   2. Calibrate: find the mesh rotation (offset, direction, mirror) whose silhouettes best match all
      6 view masks. 45 and 315 were never shown to Hunyuan, so their IoU is a held-out score.
   3. Colour: project every view back onto the mesh (orthographic, known angles). Each face takes
@@ -40,37 +42,38 @@ def mesh_arrays(mesh):
 
 
 def calibrate(v, f, masks: dict[int, np.ndarray], step: int = 5) -> dict:
-    """Search mesh yaw offset, rotation direction and mirror that best explain all 6 masks."""
-    target = {a: R.normalize_mask(m) for a, m in masks.items()}
+    """Search mesh yaw offset, rotation direction and mirror that best explain all 6 masks.
+
+    Masks are compared after height normalisation + best horizontal shift (render.register).
+    """
     cache: dict = {}
 
     def sil(angle, mirror):
         key = (angle % 360, mirror)
         if key not in cache:
-            cache[key] = R.normalize_mask(R.silhouette(v, f, key[0], res=320, mirror=mirror))
+            cache[key] = R.silhouette(v, f, key[0], res=320, mirror=mirror)
         return cache[key]
 
+    small = {a: m[::3, ::3] for a, m in masks.items()}  # 768 -> 256, enough for the search
     best = None
     for mirror in (False, True):
         for sign in (1, -1):
             for off in range(0, 360, step):
-                ious = {a: R.iou(sil(off + sign * a, mirror), target[a]) for a in AZ}
+                ious = {a: R.register(sil(off + sign * a, mirror), small[a], size=160)[0] for a in AZ}
                 score = float(np.mean(list(ious.values())))
                 if best is None or score > best["mean_iou"]:
-                    best = {"offset": off, "sign": sign, "mirror": mirror, "mean_iou": score, "iou": ious}
-    best["iou"] = {str(k): round(x, 4) for k, x in best["iou"].items()}
-    best["held_out_iou"] = round(float(np.mean([best["iou"]["45"], best["iou"]["315"]])), 4)
-    best["mean_iou"] = round(best["mean_iou"], 4)
+                    best = {"offset": off, "sign": sign, "mirror": mirror, "mean_iou": score}
+    # final scores at full resolution
+    ious = {a: R.register(R.silhouette(v, f, mesh_angle(best, a), res=512, mirror=best["mirror"]),
+                          masks[a], size=384)[0] for a in AZ}
+    best["iou"] = {str(k): round(x, 4) for k, x in ious.items()}
+    best["mean_iou"] = round(float(np.mean(list(ious.values()))), 4)
+    best["held_out_iou"] = round(float(np.mean([ious[45], ious[315]])), 4)
     return best
 
 
 def mesh_angle(cal: dict, a: int) -> float:
     return (cal["offset"] + cal["sign"] * a) % 360
-
-
-def bbox(mask: np.ndarray):
-    ys, xs = np.nonzero(mask)
-    return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
 def project_colors(v, f, views: dict[int, Image.Image], cal: dict, res: int = 768, power: float = 4.0):
@@ -85,14 +88,13 @@ def project_colors(v, f, views: dict[int, Image.Image], cal: dict, res: int = 76
 
         rgba = np.asarray(img.resize((res, res), Image.LANCZOS)).astype(np.float64)
         alpha = rgba[..., 3] > 127
-        # mesh silhouette and image mask differ by scale + offset (Hunyuan re-centres views): fit bboxes
-        mx0, my0, mx1, my1 = bbox(ids >= 0)
-        ix0, iy0, ix1, iy1 = bbox(alpha)
-        s = (iy1 - iy0) / (my1 - my0)
-        cxm, cxi = (mx0 + mx1) / 2, (ix0 + ix1) / 2
+        # mesh silhouette and image mask differ by scale + offset (Hunyuan re-centres views):
+        # register them (height-normalised + best x shift), then map mesh pixels -> image pixels
+        _, fm, fi, dx = R.register(ids >= 0, alpha, size=512)
         ys, xs = np.nonzero(ids >= 0)
-        u = np.clip(np.round(cxi + (xs - cxm) * s).astype(int), 0, res - 1)
-        w_ = np.clip(np.round(iy0 + (ys - my0) * s).astype(int), 0, res - 1)
+        cx, cy = xs * fm.s + fm.ox + dx, ys * fm.s + fm.oy
+        u = np.clip(np.round((cx - fi.ox) / fi.s).astype(int), 0, res - 1)
+        w_ = np.clip(np.round((cy - fi.oy) / fi.s).astype(int), 0, res - 1)
         ok = alpha[w_, u]
         fid = ids[ys[ok], xs[ok]]
         col = rgba[w_[ok], u[ok], :3]
@@ -136,7 +138,8 @@ def vertex_colors(mesh, face_rgb):
 
 def overlay(mesh_sil: np.ndarray, mask: np.ndarray) -> Image.Image:
     """Green = both agree, red = only in the image, blue = only in the mesh."""
-    a, b = R.normalize_mask(mesh_sil, 384), R.normalize_mask(mask, 384)
+    _, fm, fi, dx = R.register(mesh_sil, mask, size=384)
+    a, b = np.roll(fm.warp(mesh_sil), dx, axis=1), fi.warp(mask)
     img = np.full((384, 384, 3), 28, np.uint8)
     img[a & b] = (70, 200, 110)
     img[b & ~a] = (230, 70, 70)
@@ -152,31 +155,48 @@ def run_hunyuan(gen, views, left_az: int, seed: int):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("run_dir")
-    ap.add_argument("--left-az", default="auto", choices=["auto", "90", "270"])
+    ap.add_argument("run_dirs", nargs="+", help="one or more gen_views output folders")
+    ap.add_argument("--left-az", default="90", choices=["auto", "90", "270"])
     ap.add_argument("--variant", default="standard", choices=["standard", "turbo"])
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--max-faces", type=int, default=150_000)
+    ap.add_argument("--reuse", action="store_true",
+                    help="reuse shape/mesh_raw_left*.glb from an earlier run instead of regenerating")
     args = ap.parse_args()
 
-    run = Path(args.run_dir)
+    from .stages.shape import ShapeGen
+
+    gen, load_t = None, {}
+    if not args.reuse:
+        with stage("shape_load", load_t):  # load once, reuse for every run
+            gen = ShapeGen(args.variant)
+    for i, rd in enumerate(args.run_dirs):
+        print(f"=== {rd}")
+        process(Path(rd), gen, args, load_t if i == 0 else {})
+    del gen; free_gpu()
+
+
+def process(run: Path, gen, args, load_t: dict) -> None:
     out = run / "shape"
     out.mkdir(exist_ok=True)
     views = load_views(run)
     masks = {a: np.asarray(im)[..., 3] > 127 for a, im in views.items()}
-    log: dict = {"run": str(run), "variant": args.variant, "timings": {}, "mapping_trials": []}
+    log: dict = {"run": str(run), "variant": args.variant, "timings": dict(load_t), "mapping_trials": []}
 
-    from .stages.shape import ShapeGen, clean
+    import trimesh
 
-    with stage("shape_load", log["timings"]):
-        gen = ShapeGen(args.variant)
+    from .stages.shape import clean
 
     trials = [90, 270] if args.left_az == "auto" else [int(args.left_az)]
     best = None
     for left in trials:
-        with stage(f"shape_generate_left{left}", log["timings"]):
-            raw = run_hunyuan(gen, views, left, args.seed)
-        raw.export(out / f"mesh_raw_left{left}.glb")
+        raw_path = out / f"mesh_raw_left{left}.glb"
+        if args.reuse:
+            raw = trimesh.load(raw_path, force="mesh")
+        else:
+            with stage(f"shape_generate_left{left}", log["timings"]):
+                raw = run_hunyuan(gen, views, left, args.seed)
+            raw.export(raw_path)
         with stage(f"shape_clean_left{left}", log["timings"]):
             mesh = clean(raw, args.max_faces)
         v, f = mesh_arrays(mesh)
@@ -190,7 +210,11 @@ def main() -> None:
               f"offset {cal['offset']} sign {cal['sign']} mirror {cal['mirror']}  faces {len(f)}")
         if best is None or cal["mean_iou"] > best[2]["mean_iou"]:
             best = (left, mesh, cal)
-    del gen; free_gpu()
+    if args.reuse:  # keep earlier generation timings
+        old = out / "shape_report.json"
+        if old.exists():
+            prev = json.loads(old.read_text())["timings"]
+            log["timings"] = {**{k: x for k, x in prev.items() if k.startswith("shape_load") or k.startswith("shape_generate")}, **log["timings"]}
 
     left, mesh, cal = best
     log["chosen_left_az"] = left
