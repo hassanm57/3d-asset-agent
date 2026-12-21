@@ -1,0 +1,53 @@
+export type StageId = 'paint' | 'cut' | 'pick' | 'views' | 'shape' | 'colour'
+
+export interface Candidate { img: string; cut?: string; seed: number; ok?: boolean; reason?: string; suggested?: boolean }
+export interface View { az: number; img: string }
+
+export interface Settings { pictures: number; seed: number | null; avoid: string; viewSteps: number; detail: 'standard' | 'fine' }
+
+export interface Request {
+  prompt: string
+  image?: string // object URL or server path; that exact picture becomes the model
+  polygons: number
+  settings: Settings
+  from?: { model: string; stage: 'pick' | 'views' | 'shape' | 'prompt' } // redo or branch
+}
+
+export interface Model {
+  id: string; name: string; prompt: string; mesh: string; thumb: string
+  polygons: number; match: number; seconds: number; attempts: number
+  candidates: Candidate[]; chosen: number; views: View[]; source?: string
+  family: string // versions of the same asset share a family
+  version: number; note: string
+}
+
+export interface Run {
+  id: string; name: string; request: Request
+  status: 'queued' | 'running' | 'waiting' | 'failed'
+  stages: StageId[]; seconds: Record<StageId, number>
+  stage: StageId; progress: number; left: number; detail: string
+  candidates: Candidate[]; chosen: number | null; views: View[]; mesh?: string
+  total?: number // how many pictures will be painted
+}
+
+/** Messages on the event stream. The real server sends these over SSE; mock.ts replays recorded runs. */
+export type RunEvent =
+  | { type: 'run'; run: Run }
+  | { type: 'update'; id: string; patch: Partial<Run> }
+  | { type: 'candidate'; id: string; index: number; candidate: Candidate }
+  | { type: 'view'; id: string; view: View }
+  | { type: 'order'; ids: string[] }
+  | { type: 'removed'; id: string }
+  | { type: 'done'; id: string; model: Model }
+
+export interface Gpu { totalGb: number; freeGb: number; holder?: string }
+
+export interface Api {
+  models(): Promise<Model[]>
+  gpu(): Gpu
+  subscribe(on: (e: RunEvent) => void): () => void
+  create(r: Request): string
+  pick(run: string, index: number): void
+  cancel(run: string): void
+  reorder(ids: string[]): void
+}

@@ -22,3 +22,8 @@ outputs/
 Thumbs.db
 .vscode/
 .idea/
+
+# web app
+web/node_modules/
+web/dist/
+web/public/demo/
