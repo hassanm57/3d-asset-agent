@@ -115,7 +115,7 @@ uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url h
 - Generation: about 74 s at 50 steps with octree resolution 380, peaking at 5.68 GiB VRAM.
 - Cleanup (floaters, degenerate faces, cap at 150k faces): 15–60 s on the CPU.
 - Colour and renders: about 15 s on the CPU.
-- A full run from sentence to coloured mesh takes about 4–5 min.
+- A full run from sentence to coloured mesh took 3.8–7.9 min (the crate was slowest: 3 multi-view attempts).
 
 **Things seen:**
 - Thin parts score lowest (the blade, the coat tips).

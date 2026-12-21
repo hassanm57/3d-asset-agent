@@ -3,7 +3,7 @@
     python -X utf8 tools/build_learn_page.py <site_dir> <notes.json> <key>=<run_dir> [<key>=<run_dir> ...]
 
 notes.json: {"names": {key: "Display name"}, "notes": {key: ["bullet", ...]}}
-Writes <site_dir>/index.html (images inlined) and <site_dir>/a/<key>/mesh.gltf.json per asset.
+Writes <site_dir>/index.html (images inlined) and <site_dir>/a/<key>/mesh.json per asset.
 Publish the folder with publish_files (the page loads its images and meshes by relative path).
 """
 
@@ -34,23 +34,16 @@ def save(src: Path, dst: Path, size: int = 380) -> str:
     return dst.as_posix()
 
 
-def glb_to_gltf_json(glb: Path, dst: Path) -> None:
-    """Binary glTF (.glb) -> plain glTF JSON with the buffer embedded as base64.
+def glb_to_json(glb: Path, dst: Path) -> None:
+    """Wrap a .glb as {"glb": "<base64>"}: the artifact host serves .json but not .glb.
 
-    The artifact host doesn't serve .glb, but serves .json; three.js' GLTFLoader reads either.
-    GLB layout: 12-byte header, then chunks of (length u32, type u32, data): JSON first, BIN second.
+    The page decodes it and calls GLTFLoader.parse on the bytes. Don't use glTF JSON with an embedded
+    data: buffer instead: the loader fetch()es that URI and the artifact's CSP blocks it.
     """
-    import base64, struct
+    import base64
     b = glb.read_bytes()
     assert b[:4] == b"glTF", "not a GLB file"
-    off, chunks = 12, {}
-    while off < len(b):
-        n, kind = struct.unpack_from("<II", b, off)
-        chunks[kind] = b[off + 8: off + 8 + n]
-        off += 8 + n
-    gltf = json.loads(chunks[0x4E4F534A])  # "JSON"
-    gltf["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(chunks[0x004E4942]).decode()
-    dst.write_text(json.dumps(gltf, separators=(",", ":")), encoding="utf-8")
+    dst.write_text(json.dumps({"glb": base64.b64encode(b).decode()}), encoding="utf-8")
 
 
 def asset(key: str, run: Path, site: Path) -> dict:
@@ -78,7 +71,7 @@ def asset(key: str, run: Path, site: Path) -> dict:
     left = srep["chosen_left_az"]
     trial = next(t for t in srep["mapping_trials"] if t["left_az"] == left)
     out.mkdir(parents=True, exist_ok=True)
-    glb_to_gltf_json(run / "shape" / "mesh_color.glb", out / "mesh.gltf.json")
+    glb_to_json(run / "shape" / "mesh_color.glb", out / "mesh.json")
     secs = sum(v["seconds"] for v in rep["timings"].values()) + \
         sum(v["seconds"] for k, v in srep["timings"].items() if k != "render_previews")
 
@@ -96,7 +89,7 @@ def asset(key: str, run: Path, site: Path) -> dict:
         "sil": [rel(save(run / "shape" / "silhouette" / f"az_{a:03d}.png", out / f"sil_{a}")) for a in AZ],
         "iou": [cal["iou"][str(a)] for a in AZ],
         "left": left,
-        "mesh": f"a/{key}/mesh.gltf.json",
+        "mesh": f"a/{key}/mesh.json",
         "attempts": max(1, len(atts)),
         "height_ratio": qc["height_ratio"],
         "mirror": qc["mirror_iou"],
@@ -182,8 +175,8 @@ button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .step li b{color:var(--ink)}
 .tag{display:inline-block;font-size:13px;background:var(--line);border-radius:6px;padding:1px 7px;margin-right:4px;color:var(--ink)}
 .prompt{font:15px/1.5 ui-monospace,Consolas,monospace;background:var(--panel);border-left:3px solid var(--rose);border-radius:8px;padding:14px 16px;color:var(--ink);overflow-wrap:anywhere}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
-.grid.c3{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,45%),1fr));gap:10px}
+.grid.c3{grid-template-columns:minmax(0,380px)}
 figure{margin:0}
 figure img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:10px;background:#120a16;display:block}
 figure.chk img{background:repeating-conic-gradient(#2d1f34 0 25%,#231729 0 50%) 0 0/18px 18px}
@@ -224,9 +217,6 @@ figcaption{font-size:13px;color:var(--mut);margin-top:5px}
 <div><b>Our own code</b><span>Scoring, retries, brightness matching, the shape check and colour painting. Steps 3, 6, 7, 9, 10.</span></div>
 </div></section>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 {
 const DATA = __DATA__;
@@ -317,11 +307,23 @@ function render() {
   $('notes').innerHTML = `<h2>What I notice in this one</h2><ul>${a.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
   $('steps').innerHTML = STEPS.map((s, i) => `<section class="step" id="${s.id}"><div><div class="num">${i + 1}</div><h2>${esc(s.t)}</h2><ul>${s.b(a).map(x => `<li>${x}</li>`).join('')}</ul></div><div>${s.p(a)}</div></section>`).join('');
   document.querySelectorAll('#pick button').forEach(b => b.setAttribute('aria-pressed', DATA[b.dataset.i] === a));
-  load(a);
+  window.asset = a;
+  if (window.showMesh) window.showMesh(a);
 }
 $('pick').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { cur = DATA[b.dataset.i]; render(); } });
 
-// 3D viewer
+render();
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) {
+  document.getElementById('status').textContent = 'The 3D library did not load. Reload the page to try again.';
+} else {
+// 3D viewer (separate script, so the steps above show even if the 3D library is slow or blocked)
+const $ = id => document.getElementById(id);
 const box = $('viewer'), status = $('status');
 const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -329,7 +331,7 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 box.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
-cam.position.set(0, 0.4, 4.4);
+cam.position.set(0, 0.5, 5.4);
 const ctl = new THREE.OrbitControls(cam, renderer.domElement);
 ctl.enableDamping = true;
 ctl.autoRotate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -337,7 +339,7 @@ ctl.autoRotateSpeed = 1.5;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x2a1a30, 0.95));
 const key = new THREE.DirectionalLight(0xffffff, 0.75); key.position.set(2, 3, 4); scene.add(key);
 const rim = new THREE.DirectionalLight(0xff8fa3, 0.45); rim.position.set(-3, 2, -3); scene.add(rim);
-const clay = new THREE.MeshStandardMaterial({color: 0xc4bccb, roughness: 0.75});
+const clay = new THREE.MeshStandardMaterial({color: 0x77707e, roughness: 0.75});
 const cache = {};
 let root = null, mode = 'col', wire = false;
 function size() { const w = box.clientWidth, h = box.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
@@ -347,18 +349,28 @@ function apply() {
   root.traverse(o => { if (o.isMesh) { o.material = mode === 'clay' ? clay : o.userData.col; o.material.wireframe = wire; } });
 }
 function show(r) { if (root) scene.remove(root); root = r; scene.add(r); apply(); status.style.display = 'none'; }
+// Our GLBs carry no normals (unlit = black) and store sRGB bytes, while three.js expects linear colours.
+function prepare(g) {
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const c = g.attributes.color, out = new Float32Array(c.count * 3), k = c.array instanceof Uint8Array ? 1 / 255 : 1;
+  const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  for (let i = 0; i < c.count; i++) for (let j = 0; j < 3; j++) out[i * 3 + j] = lin(c.array[i * c.itemSize + j] * k);
+  g.setAttribute('color', new THREE.BufferAttribute(out, 3));
+}
 function load(a) {
   if (cache[a.key]) return show(cache[a.key]);
   status.style.display = 'grid'; status.textContent = 'Loading 3D model…';
-  new THREE.GLTFLoader().load(a.mesh, g => {
+  fetch(a.mesh).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(j => {
+    const bytes = Uint8Array.from(atob(j.glb), c => c.charCodeAt(0));
+    return new Promise((ok, bad) => new THREE.GLTFLoader().parse(bytes.buffer, '', ok, bad));
+  }).then(g => {
     const r = g.scene;
     const bb = new THREE.Box3().setFromObject(r), c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
     r.position.sub(c.multiplyScalar(2 / Math.max(s.x, s.y, s.z))); r.scale.setScalar(2 / Math.max(s.x, s.y, s.z));
-    r.traverse(o => { if (o.isMesh) o.userData.col = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.6, metalness: 0.05}); });
+    r.traverse(o => { if (o.isMesh) { prepare(o.geometry); o.userData.col = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.6, metalness: 0.05}); } });
     cache[a.key] = r;
-    if (cur === a) show(r);
-  }, e => { status.textContent = 'Loading 3D model… ' + (e.total ? Math.round(e.loaded / e.total * 100) + '%' : (e.loaded / 1048576).toFixed(1) + ' MB'); },
-     () => { status.textContent = 'Could not load the 3D model.'; });
+    if (window.asset === a) show(r);
+  }).catch(e => { console.error('mesh load failed', e); if (window.asset === a) status.textContent = 'Could not load the 3D model.'; });
 }
 const tog = (id, on) => $(id).setAttribute('aria-pressed', on);
 $('b-col').onclick = () => { mode = 'col'; tog('b-col', true); tog('b-clay', false); apply(); };
@@ -367,7 +379,8 @@ $('b-wire').onclick = () => { wire = !wire; tog('b-wire', wire); apply(); };
 $('b-spin').onclick = () => { ctl.autoRotate = !ctl.autoRotate; tog('b-spin', ctl.autoRotate); };
 tog('b-spin', ctl.autoRotate);
 (function loop() { requestAnimationFrame(loop); ctl.update(); renderer.render(scene, cam); })();
-render();
+window.showMesh = load;
+load(window.asset);
 }
 </script></body></html>"""
 
