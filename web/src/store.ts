@@ -11,7 +11,7 @@ interface State {
   ready: boolean; models: Model[]; runs: Run[]
   focus: { kind: 'model' | 'run'; id: string } | null
   surface: Surface; light: Light; spin: boolean; compare: string | null
-  polygons: Record<string, number>
+  polygons: Record<string, number>; fixedPolygons: boolean
   draft: Draft; toast: string | null; fresh: string | null
   set: (p: Partial<State>) => void
   edit: (p: Partial<Draft>) => void
@@ -23,7 +23,7 @@ interface State {
 let timer = 0
 export const useStore = create<State>((set, get) => ({
   ready: false, models: [], runs: [], focus: null,
-  surface: 'colour', light: 'studio', spin: false, compare: null, polygons: {},
+  surface: 'colour', light: 'studio', spin: false, compare: null, polygons: {}, fixedPolygons: false,
   draft: { prompt: '', polygons: 20_000, settings: DEFAULTS }, toast: null, fresh: null,
   set: p => set(p),
   edit: p => set(s => ({ draft: { ...s.draft, ...p } })),
@@ -36,6 +36,7 @@ export const useStore = create<State>((set, get) => ({
     }
     const id = api.create(request)
     set({ draft: { ...draft, prompt: '', image: undefined, branch: undefined }, compare: null })
+    ;(document.activeElement as HTMLElement | null)?.blur() // so 1 to 6 and Enter reach the pictures
     // jump to the new run unless another one is already on screen
     if (!(focus?.kind === 'run' && runs.some(r => r.id === focus.id))) set({ focus: { kind: 'run', id } })
     else get().say('Added to the queue')

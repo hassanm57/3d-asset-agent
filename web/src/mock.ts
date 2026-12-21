@@ -29,7 +29,8 @@ const match = (r: Request) => {
 
 const title = (s: string) => {
   const w = s.trim().split(/[,.;]/)[0].split(/\s+/).slice(0, 5).join(' ')
-  return w ? w[0].toUpperCase() + w.slice(1) : 'From picture'
+  const name = w.replace(/(\s+(a|an|the|in|on|of|with|and|to|for|its?|long|very))+$/i, '')
+  return name ? name[0].toUpperCase() + name.slice(1) : 'From picture'
 }
 
 function patch(run: Run, p: Partial<Run>) {

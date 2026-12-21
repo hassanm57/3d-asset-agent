@@ -7,6 +7,12 @@ import { Viewer } from './Viewer'
 
 const NAMES: Record<StageId, string> = { paint: 'Paint', cut: 'Cut out', pick: 'Your pick', views: 'Six views', shape: 'Shape', colour: 'Colour' }
 
+/** The quality checks' wording, in plain words. */
+const plain = (r = '') => {
+  const n = r.match(/(\d+) separate/)
+  return n ? `${n[1]} objects` : /border|crop/.test(r) ? 'Cut off at the edge' : r
+}
+
 /** Each segment is as long as that stage takes, so the bar moves at an honest, even pace. */
 function Track({ run }: { run: Run }) {
   const at = run.stages.indexOf(run.stage)
@@ -21,8 +27,8 @@ function Track({ run }: { run: Run }) {
       })}
     </ol>
     <p><strong>{run.detail}</strong>
-      {run.status === 'running' && <span>{minutes(run.left)} left</span>}
-      {run.status === 'waiting' && <span>then {minutes(run.left)}</span>}</p>
+      {run.status === 'running' && <span>{minutes(run.left)} left<button type="button" className="text-btn" onClick={() => api.cancel(run.id)}>Cancel</button></span>}
+      {run.status === 'waiting' && <span>then {minutes(run.left)}<button type="button" className="text-btn" onClick={() => api.cancel(run.id)}>Cancel</button></span>}</p>
   </div>
 }
 
@@ -53,12 +59,12 @@ function Candidates({ run }: { run: Run }) {
           return <div key={i} className="tile empty"><i style={{ transform: `scaleY(${now ? (run.progress * count) % 1 : 0})` }} /></div>
         }
         return <button key={i} type="button" className={`tile ${c.cut ? 'cut' : ''}`} disabled={!waiting} role={waiting ? 'radio' : undefined}
-          aria-checked={waiting ? chosen === i : undefined} aria-label={`Picture ${i + 1}${c.suggested ? ', suggested' : ''}${c.ok === false ? `, ${c.reason}` : ''}`}
+          aria-checked={waiting ? chosen === i : undefined} aria-label={`Picture ${i + 1}${c.suggested ? ', suggested' : ''}${c.ok === false ? `, ${plain(c.reason)}` : ''}`}
           onClick={() => setSel(i)} onDoubleClick={() => api.pick(run.id, i)}>
           <img src={c.img} alt="" className="full" />
           {c.cut && <img src={c.cut} alt="" className="cutout" />}
           {waiting && c.suggested && <span className="tag">Suggested</span>}
-          {waiting && c.ok === false && <span className="tag warn">{c.reason}</span>}
+          {waiting && c.ok === false && <span className="tag warn">{plain(c.reason)}</span>}
           {waiting && chosen === i && <span className="tick"><Check size={15} strokeWidth={2.6} /></span>}
         </button>
       })}

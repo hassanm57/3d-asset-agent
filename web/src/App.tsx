@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Columns2, Download, Plus, Rotate3d, X } from 'lucid
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BufferGeometry } from 'three'
 import { Composer } from './Composer'
-import { toGlb } from './mesh'
+import { saveFile, toGlb } from './mesh'
 import { api, demo } from './mock'
 import { RunStage } from './RunStage'
 import { useStore, type Light, type Surface } from './store'
@@ -81,7 +81,7 @@ function Library() {
   return <nav className="library" aria-label="Your models">
     <button type="button" className="new" aria-label="New model" title="New model" onClick={() => { set({ focus: null, compare: null }); focusPrompt() }}><Plus size={20} /></button>
     {runs.map(r => {
-      const c = r.candidates[r.chosen ?? 0]
+      const c = r.candidates[r.chosen ?? Math.max(0, r.candidates.findIndex(x => x?.suggested))]
       return <button key={r.id} type="button" className={`thumb running ${r.status}`} aria-current={focus?.id === r.id} title={r.name}
         aria-label={`${r.name}, ${r.status === 'waiting' ? 'needs your pick' : r.detail}`} onClick={() => set({ focus: { kind: 'run', id: r.id }, compare: null })}>
         {c && <img src={c.cut ?? c.img} alt="" />}<i><b style={{ transform: `scaleX(${done(r)})` }} /></i>
@@ -93,7 +93,7 @@ function Library() {
 }
 
 function Inspector({ model, geometry }: { model: Model; geometry: RefObject<BufferGeometry | null> }) {
-  const { polygons, set, redo, edit, models, say } = useStore()
+  const { polygons, fixedPolygons, set, redo, edit, models, say } = useStore()
   const n = polygons[model.id] ?? model.polygons
   const setN = (v: number) => set({ polygons: { ...polygons, [model.id]: v } })
   const versions = models.filter(m => m.family === model.family).sort((a, b) => b.version - a.version)
@@ -104,11 +104,9 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
   const save = async () => {
     if (!geometry.current) return
     try {
-      const url = URL.createObjectURL(await toGlb(geometry.current, model.name))
-      Object.assign(document.createElement('a'), { href: url, download: `${model.name.toLowerCase().replace(/\W+/g, '-')}-${n}.glb` }).click()
-      setTimeout(() => URL.revokeObjectURL(url), 5000)
-      say('GLB sent to your downloads')
-    } catch { say('The file could not be made. Try again.') }
+      await saveFile(`${model.name.toLowerCase().replace(/\W+/g, '-')}-${n}.glb`, await toGlb(geometry.current, model.name))
+      say('GLB saved')
+    } catch { say('The file was not saved. Try again.') }
   }
   return <aside className="inspector" aria-label="Model details">
     <div className="title"><h1>{model.name}</h1>
@@ -119,7 +117,7 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
       <div className="row between"><h2>Polygons</h2><PolygonField value={n} onChange={setN} /></div>
       <PolygonSlider value={n} onChange={setN} />
       <div className="ticks">{PRESETS.map(p => <button key={p.name} type="button" aria-pressed={p.n === n} onClick={() => setN(p.n)}>{p.name}</button>)}</div>
-      {n < 8_000 && <p className="hint">Colour gets softer this low, until models have real textures.</p>}
+      {fixedPolygons ? <p className="hint">This browser blocks the polygon tool, so you are seeing full detail.</p> : n < 8_000 && <p className="hint">Colour gets softer this low, until models have real textures.</p>}
     </section>
     <section>
       <h2>How it was made</h2>
@@ -139,10 +137,10 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
   </aside>
 }
 
-function ComparePane({ id }: { id: string }) {
+function ComparePane({ id, left }: { id: string; left: number }) {
   const { models, set } = useStore()
   const model = models.find(m => m.id === id)!
-  const [n, setN] = useState(3_000)
+  const [n, setN] = useState(left > 10_000 ? 3_000 : 150_000)
   return <div className="pane">
     <Viewer id="b" url={model.mesh} triangles={n} />
     <div className="pane-foot">
@@ -167,7 +165,7 @@ export function App() {
     <main>
       {model && <div className="pane"><Viewer id="a" url={model.mesh} triangles={polygons[model.id] ?? model.polygons} reveal={fresh === model.id} onGeometry={g => { geometry.current = g }} />
         {compare && <div className="pane-foot left"><b>{model.name}</b><span>{(polygons[model.id] ?? model.polygons).toLocaleString()} triangles</span></div>}</div>}
-      {model && compare && <ComparePane id={compare} />}
+      {model && compare && <ComparePane id={compare} left={polygons[model.id] ?? model.polygons} />}
       {run && <RunStage key={run.id} run={run} />}
       {!model && !run && <div className="blank"><h1>What do you want to make?</h1><p>One object works best. Add a picture if you already have one.</p>
         <ul>{IDEAS.map(t => <li key={t}><button type="button" onClick={() => { edit({ prompt: t }); focusPrompt() }}>{t}</button></li>)}</ul></div>}

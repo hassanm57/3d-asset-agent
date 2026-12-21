@@ -1,9 +1,9 @@
-import { ContactShadows, OrbitControls } from '@react-three/drei'
+import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls as Controls } from 'three-stdlib'
-import { simplify, useSource } from './mesh'
+import { simplify, useSource, type Source } from './mesh'
 import { useStore, type Light, type Surface } from './store'
 
 const LIGHTS: Record<Light, { sky: number; ground: string; key: number; at: [number, number, number]; fill: number; rim: number }> = {
@@ -37,7 +37,7 @@ function Rig({ id }: { id: string }) {
       shared.position.copy(camera.position)
       shared.target.copy(c.target)
     }
-  }, 1)
+  }) // default priority: a positive one would switch off automatic drawing
   useEffect(() => {
     camera.position.copy(shared.position)
     return () => { if (shared.owner === id) shared.owner = '' }
@@ -72,6 +72,28 @@ function Body({ geometry, surface, reveal }: { geometry: THREE.BufferGeometry; s
   </>
 }
 
+/** Soft contact shadow: darkest where the model is close to the floor. Drawn once per model from its points. */
+function Shadow({ source, opacity }: { source: Source; opacity: number }) {
+  const map = useMemo(() => {
+    const N = 96, SPAN = 4, dark = new Float32Array(N * N), p = source.position
+    for (let i = 0; i < p.length; i += 3) {
+      const near = Math.max(0, 1 - p[i + 1] / 0.7) ** 2
+      const x = Math.floor((p[i] / SPAN + 0.5) * N), z = Math.floor((p[i + 2] / SPAN + 0.5) * N)
+      if (near > 0 && x >= 0 && z >= 0 && x < N && z < N) dark[z * N + x] = Math.max(dark[z * N + x], near)
+    }
+    const small = new OffscreenCanvas(N, N), sc = small.getContext('2d')!, data = sc.createImageData(N, N)
+    dark.forEach((d, i) => { data.data[i * 4 + 3] = d * 255 })
+    sc.putImageData(data, 0, 0)
+    const c = document.createElement('canvas')
+    c.width = c.height = 512
+    const ctx = c.getContext('2d')!
+    for (const [blur, alpha] of [[34, 0.7], [12, 0.6]]) { ctx.filter = `blur(${blur}px)`; ctx.globalAlpha = alpha; ctx.drawImage(small, 0, 0, 512, 512) }
+    return new THREE.CanvasTexture(c)
+  }, [source])
+  useEffect(() => () => map.dispose(), [map])
+  return <mesh rotation-x={-Math.PI / 2} position-y={-0.003}><planeGeometry args={[4, 4]} /><meshBasicMaterial map={map} transparent opacity={opacity} depthWrite={false} toneMapped={false} /></mesh>
+}
+
 interface Props { id: string; url: string; triangles: number; surface?: Surface; reveal?: boolean; onGeometry?: (g: THREE.BufferGeometry) => void }
 
 export function Viewer({ id, url, triangles, surface: forced, reveal = false, onGeometry }: Props) {
@@ -80,15 +102,24 @@ export function Viewer({ id, url, triangles, surface: forced, reveal = false, on
   const [shown, setShown] = useState<{ url: string; g: THREE.BufferGeometry } | null>(null)
   const report = useRef(onGeometry)
   report.current = onGeometry
+  // While the slider moves, work on one size at a time and always jump to the newest.
+  const want = useRef<{ source: Source; triangles: number; url: string } | null>(null), busy = useRef(false)
   useEffect(() => {
     if (!source) return
-    let live = true
-    const t = setTimeout(() => void simplify(source, triangles).then(g => {
-      if (!live) return g.dispose()
-      setShown({ url, g })
-      report.current?.(g)
-    }), 16)
-    return () => { live = false; clearTimeout(t) }
+    want.current = { source, triangles, url }
+    if (busy.current) return
+    busy.current = true
+    void (async () => {
+      while (want.current) {
+        const w = want.current
+        want.current = null
+        const { g, full } = await simplify(w.source, w.triangles)
+        setShown({ url: w.url, g })
+        report.current?.(g)
+        useStore.setState({ fixedPolygons: full })
+      }
+      busy.current = false
+    })()
   }, [source, triangles, url])
   useEffect(() => () => shown?.g.dispose(), [shown])
   const L = LIGHTS[light]
@@ -103,7 +134,7 @@ export function Viewer({ id, url, triangles, surface: forced, reveal = false, on
         <directionalLight position={[-2, 4, -5]} intensity={L.rim} />
         {shown?.url === url && <>
           <Body key={url} geometry={shown.g} surface={forced ?? surface} reveal={reveal} />
-          <ContactShadows position={[0, -0.002, 0]} scale={6} blur={2.2} far={1.6} opacity={light === 'even' ? 0.25 : 0.55} resolution={512} frames={2} />
+          {source && <Shadow source={source} opacity={light === 'even' ? 0.35 : 0.8} />}
         </>}
         <Rig id={id} />
       </Canvas>

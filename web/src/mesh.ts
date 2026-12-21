@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { MeshoptSimplifier } from 'meshoptimizer'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { Job, Result } from './simplify.worker'
 
 export interface Source { position: Float32Array; colour: Float32Array; index: Uint32Array }
 
@@ -42,22 +42,28 @@ export function useSource(url: string) {
   return state.url === url ? state : { url }
 }
 
-/** Reduce to about `triangles`, weighing shape and painted colour. Vertices are reused, so colour stays exact where it survives. */
-export async function simplify(s: Source, triangles: number): Promise<THREE.BufferGeometry> {
-  let index = s.index
-  if (triangles * 3 < index.length) {
-    await MeshoptSimplifier.ready
-    const target = Math.max(12, Math.floor(triangles) * 3)
-    ;[index] = MeshoptSimplifier.simplifyWithAttributes(s.index, s.position, 3, s.colour, 3, [0.25, 0.25, 0.25], null, target, 1)
-    // tightly tangled meshes can refuse to go lower while keeping their topology; the loose method always gets there
-    if (index.length > target * 1.15) [index] = MeshoptSimplifier.simplifySloppy(s.index, s.position, 3, null, target, 1)
-  }
+const worker = new Worker(new URL('./simplify.worker.ts', import.meta.url), { type: 'module' })
+const waiting = new Map<number, (r: Result) => void>()
+const sent = new Map<Source, number>()
+let jobs = 0
+worker.onmessage = (e: MessageEvent<Result>) => { waiting.get(e.data.job)?.(e.data); waiting.delete(e.data.job) }
+worker.onerror = () => { waiting.forEach((done, job) => done({ job, error: 'worker' })); waiting.clear() }
+
+/** Reduce to about `triangles` in the background. If the browser blocks it, the full model comes back with `full` set. */
+export async function simplify(s: Source, triangles: number): Promise<{ g: THREE.BufferGeometry; full: boolean }> {
+  const job = ++jobs, known = sent.get(s), id = known ?? sent.size
+  if (known === undefined) sent.set(s, id)
+  const r = await new Promise<Result>(done => {
+    waiting.set(job, done)
+    worker.postMessage({ job, id, triangles, mesh: known === undefined ? s : undefined } satisfies Job)
+  })
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(s.position, 3))
   g.setAttribute('color', new THREE.BufferAttribute(s.colour, 3))
-  g.setIndex(new THREE.BufferAttribute(index, 1))
-  g.computeVertexNormals()
-  return g
+  g.setIndex(new THREE.BufferAttribute(r.index ?? s.index, 1))
+  if (r.normal) g.setAttribute('normal', new THREE.BufferAttribute(r.normal, 3))
+  else g.computeVertexNormals()
+  return { g, full: !r.index }
 }
 
 export async function toGlb(g: THREE.BufferGeometry, name: string): Promise<Blob> {
@@ -67,4 +73,20 @@ export async function toGlb(g: THREE.BufferGeometry, name: string): Promise<Blob
   const mesh = new THREE.Mesh(mergeVertices(g.toNonIndexed()), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }))
   mesh.name = name
   return new Blob([await new GLTFExporter().parseAsync(mesh, { binary: true }) as ArrayBuffer], { type: 'model/gltf-binary' })
+}
+
+interface Host { use(name: 'downloads'): Promise<{ save(f: { filename: string; data: Blob }): Promise<unknown> } | null> }
+
+/** Shared as a claude.ai artifact, the page must ask its host to save; anywhere else a plain download link works. */
+export async function saveFile(filename: string, data: Blob) {
+  const host = (window as { claude?: Host }).claude
+  if (host) {
+    const downloads = await host.use('downloads')
+    if (!downloads) throw new Error('downloads unavailable')
+    await downloads.save({ filename, data })
+    return
+  }
+  const url = URL.createObjectURL(data)
+  Object.assign(document.createElement('a'), { href: url, download: filename }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }

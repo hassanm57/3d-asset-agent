@@ -24,7 +24,7 @@ button:disabled { cursor: default; }
 .hint { color: var(--soft); font-size: 13px; }
 
 /* buttons and fields */
-.quiet-btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border-radius: 8px; color: var(--soft); white-space: nowrap; transition: background .15s, color .15s; }
+.quiet-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border-radius: 8px; color: var(--soft); white-space: nowrap; transition: background .15s, color .15s; }
 .quiet-btn:hover, .quiet-btn[aria-expanded=true] { background: var(--raised); color: var(--ink); }
 .quiet-btn[aria-pressed=true] { background: var(--raised); color: var(--lamp); }
 .icon-btn { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; color: var(--soft); }
@@ -139,7 +139,8 @@ main { grid-row: 2; grid-column: 2; position: relative; display: flex; min-heigh
 .track .now b, .track .now.pick i { background: var(--lamp); }
 .track p { display: flex; justify-content: space-between; gap: 16px; margin-top: 14px; font-size: 16px; }
 .track strong { font-weight: 550; font-variant-numeric: tabular-nums; }
-.track p span { color: var(--soft); white-space: nowrap; }
+.track p span { flex: none; color: var(--soft); white-space: nowrap; }
+.track p .text-btn { flex: none; margin-left: 12px; }
 .candidates { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 6px 24px; container-type: size; }
 .cand-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: min(100%, calc((100cqh - 74px) * 1.5)); }
 [data-count="4"] .cand-grid { grid-template-columns: repeat(2, 1fr); width: min(100%, calc(100cqh - 74px)); }
@@ -231,11 +232,14 @@ button.tile { animation: arrive .6s var(--ease); }
   .pane-foot select { flex-basis: 110px; }
   .inspector { grid-row: 4; grid-column: 1; margin: 0 8px; overflow: visible; }
   .save { position: static; }
-  .composer { position: fixed; left: 8px; right: 8px; bottom: 8px; width: auto; margin: 0; }
+  .composer { justify-self: stretch; position: fixed; left: 8px; right: 8px; bottom: 8px; width: auto; margin: 0; }
   .composer .popover { position: static; }
   .sheet { width: min(304px, calc(100vw - 32px)); }
   .candidates { padding: 0 12px; }
-  .cand-grid, [data-count="4"] .cand-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; width: min(100%, calc((100cqh - 60px) * .66)); }
+  .cand-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; width: min(100%, calc((100cqh - 60px) * .66)); }
+  .composer .quiet-btn { padding: 0 8px; }
+  .composer .popover:nth-of-type(2) .quiet-btn span { display: none; }
+  .turntable figure { width: calc(23cqw * var(--s)); }
   .track { margin-bottom: 8px; }
   .track li { flex-basis: 14px; white-space: nowrap; }
   .track li.pick { flex-basis: 20px; }
