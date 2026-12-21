@@ -28,6 +28,7 @@ def main() -> None:
     for side in ("front", "left", "back", "right"):
         ap.add_argument(f"--{side}")
     ap.add_argument("--mirror-side", action="store_true")
+    ap.add_argument("--own-alpha", action="store_true", help="photos are already cut out; use their transparency")
     ap.add_argument("--extra", nargs="*", default=[])
     ap.add_argument("--name", default="A")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1234])
@@ -43,9 +44,9 @@ def main() -> None:
 
     given = {s: getattr(args, s) for s in ("front", "left", "back", "right") if getattr(args, s)}
     with stage("matte", log["timings"]):
-        matter, cut = Matter(), {}
+        matter, cut = None if args.own_alpha else Matter(), {}
         for p in dict.fromkeys([*given.values(), *args.extra]):
-            cut[p] = matter(open_photo(p))
+            cut[p] = Image.open(p).convert("RGBA") if args.own_alpha else matter(open_photo(p))
             cut[p].save(out / "photos" / f"{Path(p).stem}.png")
     del matter; free_gpu()
     views = {s: cut[p] for s, p in given.items()}
