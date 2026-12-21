@@ -98,7 +98,7 @@ def camera_points(pos, cam):
 
 
 def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float = 24, soft: float = 3):
-    """photos: list of (rgba uint8 HxWx4, camera, priority). -> colour per texel (0..1), seen mask, best photo index."""
+    """photos: list of (rgba uint8 HxWx4, camera, priority). -> colour per texel (0..1), how well it was seen (0..1), best photo index."""
     pos = torch.tensor(tex["pos"], dtype=torch.float32, device=device)
     nor = torch.tensor(tex["nor"], dtype=torch.float32, device=device)
     broad = torch.tensor(broad_normals(tex), dtype=torch.float32, device=device)
@@ -106,6 +106,7 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
     lo, lo_w = torch.zeros(N, 3, device=device), torch.zeros(N, device=device)
     hi, hi_w = torch.zeros(N, 3, device=device), torch.zeros(N, device=device)
     best, best_w = torch.full((N,), -1, device=device), torch.zeros(N, device=device)
+    sure = torch.zeros(N, device=device)
     for i, (rgba, cam, pri) in enumerate(photos):
         h, w = rgba.shape[:2]
         p = camera_points(pos, cam)
@@ -159,29 +160,36 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
         wl = torch.where(use, facing ** soft * edge * pri ** 0.25, 0) + torch.where(use, 1e-12 * pri, 0)
         hi += (full - base) * ws[:, None]; hi_w += ws
         lo += base * wl[:, None]; lo_w += wl
+        sure = torch.maximum(sure, torch.where(use, ((facing - grazing - 0.05) / 0.25).clamp(0.01, 1) * inside, 0))
         better = ws > best_w
         best[better], best_w[better] = i, ws[better]
-    seen = lo_w > 0
     col = lo / lo_w.clamp(min=1e-20)[:, None] + hi / hi_w.clamp(min=1e-20)[:, None]
-    return col.clamp(0, 1).cpu().numpy(), seen.cpu().numpy(), best.cpu().numpy()
+    return col.clamp(0, 1).cpu().numpy(), sure.cpu().numpy(), best.cpu().numpy()
 
 
-def fill_unseen(tex, col, seen, ref: int = 60_000):
-    """Points no photo saw take a smooth average of nearby painted points that face the same way."""
-    if seen.all():
+def fill_unseen(tex, col, seen, ref: int = 12_000):
+    """Points no photo saw take a smooth average of nearby painted points that face the same way.
+    Points seen only at a steep angle are mixed towards that average, so the painted area has no hard edge."""
+    if (seen >= 1).all():
         return col
     rng = np.random.default_rng(0)
-    src = np.nonzero(seen)[0]
+    src = np.nonzero(seen > 0.9)[0]  # only what a photo saw well
+    if len(src) < 300:
+        src = np.nonzero(seen > 0)[0]
     src = rng.choice(src, min(ref, len(src)), replace=False)
     key = lambda i: np.concatenate([tex["pos"][i], tex["nor"][i] * 0.25], 1)
-    dst = np.nonzero(~seen)[0]
+    dst = np.nonzero(seen < 1)[0]
     some = rng.choice(dst, min(80_000, len(dst)), replace=False)  # solve a sample, spread it to the rest
-    _, j = cKDTree(key(src)).query(key(some), k=300, workers=-1)  # wide enough that a small lamp cannot tint a panel
+    _, j = cKDTree(key(src)).query(key(some), k=min(300, len(src)), workers=-1)  # wide enough that a small lamp cannot tint a panel
     val = np.median(col[src][j], axis=1)
-    d, j = cKDTree(key(some)).query(key(dst), k=8, workers=-1)
+    near = cKDTree(key(some))
+    _, j = near.query(key(some), k=min(200, len(some)), workers=-1)
+    val = val[j].mean(1)  # no steps between neighbouring guesses
+    d, j = near.query(key(dst), k=8, workers=-1)
     w = 1 / (d ** 2 + 1e-4)
     out = col.copy()
-    out[dst] = (val[j] * w[..., None]).sum(1) / w.sum(1, keepdims=True)
+    a = seen[dst, None]
+    out[dst] = a * col[dst] + (1 - a) * (val[j] * w[..., None]).sum(1) / w.sum(1, keepdims=True)
     return out
 
 

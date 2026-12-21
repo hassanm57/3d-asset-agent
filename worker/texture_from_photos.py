@@ -91,7 +91,7 @@ def main():
         if args.symmetric:
             use.append((im[:, ::-1].copy(), flipped(cams[name], im.shape[1]), pri * 1e-4))
     col, seen, _ = bake.paint(tex, use, "cuda" if torch.cuda.is_available() else "cpu")
-    say(f"painted, {seen.mean():.0%} of the surface seen in a photo")
+    say(f"painted, {(seen > 0).mean():.0%} of the surface seen in a photo")
     col = bake.fill_unseen(tex, col, seen)
     color = bake.to_image(tex, col, args.size)
     normal = bake.normal_map(tex, v, f, uv, dv, df, args.size)
