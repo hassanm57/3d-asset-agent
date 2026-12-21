@@ -56,15 +56,47 @@ def _patch_conditioner_loading() -> None:
 
 
 class ShapeGen:
-    def __init__(self, variant: str = "standard", device: str = "cuda"):
+    def __init__(self, variant: str = "standard", device: str = "cuda", low_vram: bool = False):
+        """low_vram: keep only the part that is working (image encoder, then DiT, then VAE) on the GPU.
+        For when another program (llama-server) already holds most of the card."""
         from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 
         _patch_conditioner_loading()
 
         self.pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            MODEL, subfolder=SUBFOLDERS[variant], variant="fp16", device=device,
+            MODEL, subfolder=SUBFOLDERS[variant], variant="fp16", device="cpu" if low_vram else device,
         )
+        if low_vram:
+            self._one_part_at_a_time(device)
         self.variant = variant
+
+    def _one_part_at_a_time(self, device: str) -> None:
+        p = self.pipe
+        p.device = torch.device(device)
+
+        def swapped(fn, module):
+            def run(*a, **kw):
+                module.to(device)
+                try:
+                    return fn(*a, **kw)
+                finally:
+                    module.to("cpu")
+                    torch.cuda.empty_cache()
+            return run
+
+        encode, export = swapped(p.encode_cond, p.conditioner), swapped(p._export, p.vae)
+
+        def encode_then_load_dit(*a, **kw):
+            cond = encode(*a, **kw)
+            p.model.to(device)
+            return cond
+
+        def drop_dit_then_export(*a, **kw):
+            p.model.to("cpu")
+            torch.cuda.empty_cache()
+            return export(*a, **kw)
+
+        p.encode_cond, p._export = encode_then_load_dit, drop_dit_then_export
 
     @torch.no_grad()
     def __call__(self, views: dict[str, Image.Image], seed: int = 1234, steps: int | None = None,

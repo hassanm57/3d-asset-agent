@@ -186,6 +186,8 @@ button.tile { animation: arrive .6s var(--ease); }
 .recipe span { color: var(--soft); font-size: 13px; }
 .recipe .quiet-btn { height: 30px; padding: 0 11px; font-size: 13px; background: #2b2b2b; }
 .recipe .quiet-btn:hover { background: #3a3a3a; }
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; padding: 4px; border-radius: 8px; background: #3a3a3a; }
 .versions button { display: flex; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 8px; text-align: left; color: var(--soft); }
 .versions button:hover { background: #262626; }
 .versions [aria-current=true] { background: #2d2d2d; color: var(--ink); }

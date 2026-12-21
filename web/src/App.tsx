@@ -121,7 +121,10 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
     </section>
     <section>
       <h2>How it was made</h2>
-      <ol className="recipe">
+      {model.photos ? <>
+        <ul className="photos">{model.candidates.map(c => <li key={c.img}><img src={c.cut ?? c.img} alt="" /></li>)}</ul>
+        <p className="hint">Built from your {model.candidates.length} photos. Its outline matches them {Math.round(model.match * 100)}%.</p>
+      </> : <><ol className="recipe">
         <li><img src={picture.cut ?? picture.img} alt="" /><div><b>Picture</b><span>{model.source ? 'Your own' : `${model.chosen + 1} of ${model.candidates.length}`}</span></div>
           {!model.source && <button type="button" className="quiet-btn" onClick={() => redo(model, 'pick')}>Change</button>}</li>
         <li>{front && <img src={front.img} alt="" />}<div><b>Six views</b><span>{model.attempts === 1 ? 'First try' : `${model.attempts} tries`}</span></div>
@@ -129,7 +132,7 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
         <li><img src={model.thumb} alt="" className="grey" /><div><b>Shape</b><span>{Math.round(model.match * 100)}% outline match</span></div>
           <button type="button" className="quiet-btn" onClick={() => redo(model, 'shape')}>Redo</button></li>
       </ol>
-      <button type="button" className="text-btn" onClick={() => edit({ branch: model.id, prompt: model.prompt })}>Change the words, make a new version</button>
+      <button type="button" className="text-btn" onClick={() => edit({ branch: model.id, prompt: model.prompt })}>Change the words, make a new version</button></>}
     </section>
     {versions.length > 1 && <section><h2>Versions</h2><ul className="versions">{versions.map(v => <li key={v.id}>
       <button type="button" aria-current={v.id === model.id} onClick={() => set({ focus: { kind: 'model', id: v.id } })}><b>{v.version}</b><span>{v.note}</span></button></li>)}</ul></section>}

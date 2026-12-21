@@ -124,3 +124,16 @@ uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url h
 - Shine and baked lighting from the views get painted on as colour.
 
 **Reproduce:** `tools/gpujob.sh start shape worker.gen_shape outputs\<run> [more runs]`. Use `--reuse` to re-measure saved meshes and `--left-az auto` to try both mappings.
+
+## Models from real photos (2026-12-21)
+
+- New path with no SDXL or MV-Adapter: `worker/gen_from_photos.py` (BiRefNet cut-outs -> Hunyuan3D-2mv), then
+  `worker/paint_from_photos.py` (finds each photo's camera by outline matching, then projects colour; CPU only).
+- `ShapeGen(low_vram=True)` keeps one part on the GPU at a time: peak 2.7-2.8 GiB instead of 5.7, about the same
+  speed (70-78 s). It ran next to a llama-server holding about 11 GB.
+- Test: Peugeot 2008 from 5 web photos (side, rear, three angled fronts); right side = mirrored left.
+  Using the most frontal angled photo as "front" gave a real grille and bumper; leaving front out gave a flat panel.
+  Without a front view Hunyuan turns the model 90 degrees, so the paint step now detects the facing.
+  Outline match with the photos after camera fitting: 0.96-0.98.
+- Limits: front wheels come out steered (as in the photo), fine text and wheel spokes are soft (vertex colours),
+  reflections in the photos are baked into the paint.

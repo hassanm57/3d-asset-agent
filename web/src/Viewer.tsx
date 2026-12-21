@@ -16,6 +16,19 @@ const LIGHTS: Record<Light, { sky: number; ground: string; key: number; at: [num
 /** Both compare panes read and write this one camera. */
 const shared = { position: new THREE.Vector3(1.9, 1.75, 4.6), target: new THREE.Vector3(0, 0.95, 0), owner: '' }
 
+/** Aim at the middle of a newly opened model, at a distance that fits it, keeping the current viewing direction. */
+function frame(source: Source, aspect: number) {
+  let h = 0, r = 0
+  for (let i = 0; i < source.position.length; i += 3) {
+    h = Math.max(h, source.position[i + 1])
+    r = Math.max(r, Math.hypot(source.position[i], source.position[i + 2]))
+  }
+  const way = shared.position.clone().sub(shared.target).normalize()
+  shared.target.set(0, h / 2, 0)
+  shared.position.copy(shared.target).addScaledVector(way, (Math.max(h / 2, r / Math.max(1, aspect)) / 0.287) * 1.2 + r / 2)
+  shared.owner = 'frame'
+}
+
 function Rig({ id }: { id: string }) {
   const { camera, size } = useThree()
   const ref = useRef<Controls>(null)
@@ -33,6 +46,7 @@ function Rig({ id }: { id: string }) {
       camera.position.copy(shared.position)
       c.target.copy(shared.target)
       camera.lookAt(c.target)
+      if (shared.owner === 'frame' && id === 'a') shared.owner = 'a'
     } else {
       shared.position.copy(camera.position)
       shared.target.copy(c.target)
@@ -53,7 +67,7 @@ function Body({ geometry, surface, reveal }: { geometry: THREE.BufferGeometry; s
   const mix = useRef({ value: reveal || surface !== 'colour' ? 0 : 1 })
   const hold = useRef(reveal ? 0.7 : 0)
   const material = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0, side: THREE.DoubleSide })
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
     m.onBeforeCompile = s => {
       s.uniforms.uMix = mix.current
       s.uniforms.uClay = { value: CLAY }
@@ -103,6 +117,10 @@ export function Viewer({ id, url, triangles, surface: forced, reveal = false, on
   const report = useRef(onGeometry)
   report.current = onGeometry
   // While the slider moves, work on one size at a time and always jump to the newest.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (source && id === 'a') frame(source, box.current!.clientWidth / box.current!.clientHeight)
+  }, [source, id])
   const want = useRef<{ source: Source; triangles: number; url: string } | null>(null), busy = useRef(false)
   useEffect(() => {
     if (!source) return
@@ -124,7 +142,7 @@ export function Viewer({ id, url, triangles, surface: forced, reveal = false, on
   useEffect(() => () => shown?.g.dispose(), [shown])
   const L = LIGHTS[light]
   return (
-    <div className="viewer">
+    <div className="viewer" ref={box}>
       {error && <p className="viewer-note">This model could not be loaded. Check that the GPU PC is on, then select it again.</p>}
       {!error && shown?.url !== url && <p className="viewer-note quiet">Opening model</p>}
       <Canvas dpr={[1, 2]} camera={{ fov: 32, near: 0.05, far: 60, position: shared.position.toArray() }} gl={{ antialias: true }} aria-label="3D model. Drag to turn, scroll to zoom.">

@@ -1,0 +1,23 @@
+"""Add a model made from photos to the web app's demo library.
+
+    python tools/add_photo_model.py <key> "<Name>" "<description>" <painted_dir> <photos_dir> <seconds>
+Run after build_demo_data.py. <painted_dir> has mesh_color.glb and cameras.json.
+"""
+import base64, json, sys
+from pathlib import Path
+
+from build_demo_data import OUT, pic
+
+key, name, prompt, painted, photos, seconds = sys.argv[1:]
+painted, d = Path(painted), OUT / key
+cams = json.loads((painted / "cameras.json").read_text())
+cands = [{"img": (p := pic(Path(photos) / f"{n}.png", d / f"{n}.webp", 560)), "cut": p, "seed": i, "ok": True}
+         for i, n in enumerate(cams)]
+(d / "mesh.json").write_text(json.dumps({"glb": base64.b64encode((painted / "mesh_color.glb").read_bytes()).decode()}))
+item = {"key": key, "name": name, "prompt": prompt, "photos": True, "candidates": cands, "views": [],
+        "thumb": cands[0]["img"], "mesh": f"demo/{key}/mesh.json", "attempts": 1,
+        "match": sum(c["iou"] for c in cams.values()) / len(cams), "seconds": {"shape": float(seconds)}}
+f = OUT / "demo.json"
+items = [i for i in json.loads(f.read_text()) if i["key"] != key]
+f.write_text(json.dumps([item, *items]))
+print(name, "added,", len(items) + 1, "models")
