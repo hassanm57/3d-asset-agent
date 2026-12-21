@@ -127,6 +127,12 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
         near = -F.max_pool2d(-z.view(1, 1, gh, gw), 3, 1, 1)[0, 0].flatten()
         # a point counts as visible only if nothing sits in front of it, or right beside its line of sight
         vis = ok & (away < near[cell] + 0.02)
+        # fade out near places where something in front starts to hide the surface, so photos hand over softly
+        zz = z.view(1, 1, gh, gw)
+        far = F.max_pool2d(torch.where(zz > 1e8, -1.0, zz), 3, 1, 1)
+        jump = ((far - near.view(1, 1, gh, gw)) > 0.06).float()
+        fade = 1 - F.avg_pool2d(F.max_pool2d(jump, 9, 1, 4), 15, 1, 7, count_include_pad=False)
+        fade = torch.where(vis, fade.flatten()[cell], 0).clamp(0.002, 1)
 
         img = torch.tensor(rgba, device=device).float().permute(2, 0, 1)[None] / 255
         solid = (img[:, 3:] > 0.8).float()
@@ -148,9 +154,9 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
         base = F.grid_sample(low, grid, mode="bilinear", padding_mode="border", align_corners=False)[0, :, 0].T
         inside = F.grid_sample(solid, grid, mode="bilinear", align_corners=False)[0, 0, 0]
         use = vis & (facing > grazing) & (exact > 0.08) & (inside > 0.5)
-        edge = ((facing - grazing) / 0.15).clamp(0, 1) * inside
+        edge = ((facing - grazing) / 0.3).clamp(0, 1) ** 2 * inside * fade ** 2
         ws = torch.where(use, facing ** sharp * edge * pri, 0) + torch.where(use, 1e-12 * pri, 0)
-        wl = torch.where(use, facing ** soft * edge * pri, 0) + torch.where(use, 1e-12 * pri, 0)
+        wl = torch.where(use, facing ** soft * edge * pri ** 0.25, 0) + torch.where(use, 1e-12 * pri, 0)
         hi += (full - base) * ws[:, None]; hi_w += ws
         lo += base * wl[:, None]; lo_w += wl
         better = ws > best_w
