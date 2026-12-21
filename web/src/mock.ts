@@ -3,7 +3,7 @@ import type { Api, Candidate, Model, Request, Run, RunEvent, StageId, View } fro
 interface Recorded {
   key: string; name: string; prompt: string; candidates: Candidate[]; views: View[]; mesh: string
   match: number; attempts: number; seconds: Record<'paint' | 'cut' | 'views' | 'shape' | 'colour', number>
-  photos?: boolean; thumb?: string
+  photos?: boolean; thumb?: string; max?: number; textured?: boolean
 }
 
 export const demo = { speed: 12, memoryTaken: false }
@@ -137,7 +137,7 @@ export const api: Api = {
   async models() {
     recorded = await (await fetch('demo/demo.json')).json()
     models = recorded.map(r => ({
-      id: r.key, name: r.name, prompt: r.prompt, mesh: r.mesh, thumb: r.thumb ?? r.views[1].img, polygons: 150_000, photos: r.photos, match: r.match, attempts: r.attempts,
+      id: r.key, name: r.name, prompt: r.prompt, mesh: r.mesh, thumb: r.thumb ?? r.views[1].img, polygons: r.max ?? 150_000, max: r.max, textured: r.textured, photos: r.photos, match: r.match, attempts: r.attempts,
       seconds: Object.values(r.seconds).reduce((a, b) => a + b, 0), candidates: r.candidates, chosen: Math.max(0, r.candidates.findIndex(c => c.suggested)),
       views: r.views, family: r.key, version: 1, note: 'First version',
     }))

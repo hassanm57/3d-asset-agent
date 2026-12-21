@@ -19,6 +19,8 @@ export interface Model {
   candidates: Candidate[]; chosen: number; views: View[]; source?: string
   family: string // versions of the same asset share a family
   version: number; note: string
+  max?: number // triangles in the finished model, when it has fewer than full detail
+  textured?: boolean
   photos?: boolean // made from the user's own photos; candidates holds them
 }
 

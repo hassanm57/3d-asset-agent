@@ -1,6 +1,6 @@
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 
-export interface Job { job: number; id: number; triangles: number; mesh?: { position: Float32Array; colour: Float32Array; index: Uint32Array } }
+export interface Job { job: number; id: number; triangles: number; mesh?: { position: Float32Array; colour: Float32Array; index: Uint32Array; uv?: Float32Array; normal?: Float32Array } }
 export interface Result { job: number; index?: Uint32Array; normal?: Float32Array; error?: string }
 
 const meshes = new Map<number, NonNullable<Job['mesh']>>()
@@ -22,13 +22,20 @@ function normals(p: Float32Array, index: Uint32Array) {
 }
 
 /** Weighs shape and painted colour. Vertices are reused, so colour stays exact where a vertex survives. */
-async function reduce({ position, colour, index }: NonNullable<Job['mesh']>, triangles: number) {
+async function reduce({ position, colour, index, uv, normal }: NonNullable<Job['mesh']>, triangles: number) {
   if (triangles * 3 >= index.length) return index.slice()
   await MeshoptSimplifier.ready
   const target = Math.max(12, Math.floor(triangles) * 3)
-  let [out] = MeshoptSimplifier.simplifyWithAttributes(index, position, 3, colour, 3, [0.25, 0.25, 0.25], null, target, 1)
+  let attr = colour, stride = 3, weights = [0.25, 0.25, 0.25]
+  if (uv && normal) { // keep the texture from sliding, and the shading smooth
+    stride = 5
+    weights = [1, 1, 0.3, 0.3, 0.3]
+    attr = new Float32Array((uv.length / 2) * 5)
+    for (let i = 0; i < uv.length / 2; i++) attr.set([uv[i * 2], uv[i * 2 + 1], normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]], i * 5)
+  }
+  let [out] = MeshoptSimplifier.simplifyWithAttributes(index, position, 3, attr, stride, weights, null, target, 1)
   // tightly tangled meshes can refuse to go lower while keeping their topology; the loose method always gets there
-  if (out.length > target * 1.15) [out] = MeshoptSimplifier.simplifySloppy(index, position, 3, null, target, 1)
+  if (!uv && out.length > target * 1.15) [out] = MeshoptSimplifier.simplifySloppy(index, position, 3, null, target, 1)
   return out.slice()
 }
 

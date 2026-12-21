@@ -5,11 +5,12 @@ export const PRESETS = [
 ]
 const LO = 500, HI = 150_000
 export const clampPolys = (n: number) => Math.round(Math.min(HI, Math.max(LO, n || LO)))
-const toSlider = (n: number) => (Math.log(n / LO) / Math.log(HI / LO)) * 1000
-const fromSlider = (v: number) => {
-  const n = LO * (HI / LO) ** (v / 1000)
+const toSlider = (n: number, hi = HI) => (Math.log(Math.min(n, hi) / LO) / Math.log(hi / LO)) * 1000
+const fromSlider = (v: number, hi = HI) => {
+  if (v >= 1000) return hi
+  const n = LO * (hi / LO) ** (v / 1000)
   const step = n < 5_000 ? 100 : n < 30_000 ? 500 : 1_000
-  return clampPolys(Math.round(n / step) * step)
+  return Math.min(hi, clampPolys(Math.round(n / step) * step))
 }
 
 export const minutes = (s: number) => {
@@ -24,9 +25,9 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
   </div>
 }
 
-export function PolygonSlider({ value, onChange, label = 'Polygons' }: { value: number; onChange: (n: number) => void; label?: string }) {
+export function PolygonSlider({ value, onChange, label = 'Polygons', max }: { value: number; onChange: (n: number) => void; label?: string; max?: number }) {
   return <input className="slider" type="range" min={0} max={1000} step={1} aria-label={label} aria-valuetext={`${value.toLocaleString()} triangles`}
-    value={toSlider(value)} style={{ '--p': `${toSlider(value) / 10}%` } as CSSProperties} onChange={e => onChange(fromSlider(+e.target.value))} />
+    value={toSlider(value, max)} style={{ '--p': `${toSlider(value, max) / 10}%` } as CSSProperties} onChange={e => onChange(fromSlider(+e.target.value, max))} />
 }
 
 export function PolygonField({ value, onChange }: { value: number; onChange: (n: number) => void }) {

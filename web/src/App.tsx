@@ -95,7 +95,8 @@ function Library() {
 function Inspector({ model, geometry }: { model: Model; geometry: RefObject<BufferGeometry | null> }) {
   const { polygons, fixedPolygons, set, redo, edit, models, say } = useStore()
   const n = polygons[model.id] ?? model.polygons
-  const setN = (v: number) => set({ polygons: { ...polygons, [model.id]: v } })
+  const setN = (v: number) => set({ polygons: { ...polygons, [model.id]: Math.min(v, model.max ?? v) } })
+  const presets = [...PRESETS.filter(p => p.n < (model.max ?? 150_000)), { name: 'Full detail', n: model.max ?? 150_000 }]
   const versions = models.filter(m => m.family === model.family).sort((a, b) => b.version - a.version)
   const [more, setMore] = useState(false)
   const front = model.views.find(v => v.az === 0)
@@ -115,9 +116,9 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
     </div>
     <section>
       <div className="row between"><h2>Polygons</h2><PolygonField value={n} onChange={setN} /></div>
-      <PolygonSlider value={n} onChange={setN} />
-      <div className="ticks">{PRESETS.map(p => <button key={p.name} type="button" aria-pressed={p.n === n} onClick={() => setN(p.n)}>{p.name}</button>)}</div>
-      {fixedPolygons ? <p className="hint">This browser blocks the polygon tool, so you are seeing full detail.</p> : n < 8_000 && <p className="hint">Colour gets softer this low, until models have real textures.</p>}
+      <PolygonSlider value={n} onChange={setN} max={model.max} />
+      <div className="ticks">{presets.map(p => <button key={p.name} type="button" aria-pressed={p.n === n} onClick={() => setN(p.n)}>{p.name}</button>)}</div>
+      {fixedPolygons ? <p className="hint">This browser blocks the polygon tool, so you are seeing full detail.</p> : n < 8_000 && !model.textured && <p className="hint">Colour gets softer this low, because this model has no texture yet.</p>}
     </section>
     <section>
       <h2>How it was made</h2>
@@ -143,12 +144,13 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
 function ComparePane({ id, left }: { id: string; left: number }) {
   const { models, set } = useStore()
   const model = models.find(m => m.id === id)!
-  const [n, setN] = useState(left > 10_000 ? 3_000 : 150_000)
+  const [want, setN] = useState(left > 10_000 ? 3_000 : 150_000)
+  const n = Math.min(want, model.max ?? want)
   return <div className="pane">
     <Viewer id="b" url={model.mesh} triangles={n} />
     <div className="pane-foot">
       <select aria-label="Model on the right" value={id} onChange={e => set({ compare: e.target.value })}>{models.map(m => <option key={m.id} value={m.id}>{m.name}{m.version > 1 ? `, version ${m.version}` : ''}</option>)}</select>
-      <PolygonSlider value={n} onChange={setN} label="Polygons on the right" /><PolygonField value={n} onChange={setN} />
+      <PolygonSlider value={n} onChange={setN} max={model.max} label="Polygons on the right" /><PolygonField value={n} onChange={setN} />
       <button type="button" className="icon-btn" aria-label="Stop comparing" onClick={() => set({ compare: null })}><X size={16} /></button>
     </div>
   </div>

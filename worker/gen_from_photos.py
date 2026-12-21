@@ -32,6 +32,7 @@ def main() -> None:
     ap.add_argument("--name", default="A")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1234])
     ap.add_argument("--max-faces", type=int, default=150_000)
+    ap.add_argument("--octree", type=int, default=380, help="shape resolution; 512 gives crisper small parts")
     ap.add_argument("--low-vram", action="store_true")
     args = ap.parse_args()
     out = Path(args.run_dir)
@@ -60,7 +61,7 @@ def main() -> None:
     for seed in args.seeds:
         tag = args.name if len(args.seeds) == 1 else f"{args.name}_{seed}"
         with stage(f"shape_{tag}", log["timings"]):
-            raw = gen(views, seed=seed)
+            raw = gen(views, seed=seed, octree_resolution=args.octree)
         raw.export(out / f"mesh_{tag}_raw.glb")
         clean(raw, args.max_faces).export(out / f"mesh_{tag}.glb")
         print(f"saved mesh_{tag}.glb", flush=True)

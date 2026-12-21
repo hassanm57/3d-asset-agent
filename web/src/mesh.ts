@@ -3,7 +3,11 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { Job, Result } from './simplify.worker'
 
-export interface Source { position: Float32Array; colour: Float32Array; index: Uint32Array }
+export interface Maps { map: THREE.Texture; normalMap: THREE.Texture | null; normalScale: THREE.Vector2; roughness: number }
+export interface Source {
+  position: Float32Array; colour: Float32Array; index: Uint32Array
+  uv?: Float32Array; normal?: Float32Array; maps?: Maps // models with a real texture
+}
 
 const cache = new Map<string, Promise<Source>>()
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -25,10 +29,16 @@ async function load(url: string): Promise<Source> {
   const position = new Float32Array(p.count * 3), colour = new Float32Array(p.count * 3)
   for (let i = 0; i < p.count; i++) {
     position.set([p.getX(i), p.getY(i), p.getZ(i)], i * 3)
-    // our pipeline writes sRGB bytes; lighting needs linear values
-    colour.set([linear(c.getX(i)), linear(c.getY(i)), linear(c.getZ(i))], i * 3)
+    // our pipeline writes sRGB bytes; lighting needs linear values. Textured models have no point colours
+    colour.set(c ? [linear(c.getX(i)), linear(c.getY(i)), linear(c.getZ(i))] : [1, 1, 1], i * 3)
   }
-  return { position, colour, index: Uint32Array.from(g.index!.array) }
+  const index = Uint32Array.from(g.index!.array), mat = mesh!.material as THREE.MeshStandardMaterial
+  if (!mat.map) return { position, colour, index }
+  for (const t of [mat.map, mat.normalMap]) if (t) t.anisotropy = 8
+  return {
+    position, colour, index, uv: Float32Array.from(g.getAttribute('uv').array), normal: Float32Array.from(g.getAttribute('normal').array),
+    maps: { map: mat.map, normalMap: mat.normalMap, normalScale: mat.normalScale, roughness: mat.roughness },
+  }
 }
 
 export function useSource(url: string) {
@@ -55,13 +65,16 @@ export async function simplify(s: Source, triangles: number): Promise<{ g: THREE
   if (known === undefined) sent.set(s, id)
   const r = await new Promise<Result>(done => {
     waiting.set(job, done)
-    worker.postMessage({ job, id, triangles, mesh: known === undefined ? s : undefined } satisfies Job)
+    worker.postMessage({ job, id, triangles, mesh: known === undefined ? { position: s.position, colour: s.colour, index: s.index, uv: s.uv, normal: s.normal } : undefined } satisfies Job)
   })
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(s.position, 3))
   g.setAttribute('color', new THREE.BufferAttribute(s.colour, 3))
   g.setIndex(new THREE.BufferAttribute(r.index ?? s.index, 1))
-  if (r.normal) g.setAttribute('normal', new THREE.BufferAttribute(r.normal, 3))
+  if (s.uv) g.setAttribute('uv', new THREE.BufferAttribute(s.uv, 2))
+  if (s.maps) g.userData.maps = s.maps
+  if (s.normal) g.setAttribute('normal', new THREE.BufferAttribute(s.normal, 3)) // shared across texture cuts, so they stay invisible
+  else if (r.normal) g.setAttribute('normal', new THREE.BufferAttribute(r.normal, 3))
   else g.computeVertexNormals()
   return { g, full: !r.index }
 }
@@ -70,7 +83,10 @@ export async function toGlb(g: THREE.BufferGeometry, name: string): Promise<Blob
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js')
   // drop vertices the simplifier no longer uses
   const { mergeVertices } = await import('three/examples/jsm/utils/BufferGeometryUtils.js')
-  const mesh = new THREE.Mesh(mergeVertices(g.toNonIndexed()), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }))
+  const maps = g.userData.maps as Maps | undefined
+  const material = new THREE.MeshStandardMaterial(maps ? { ...maps } : { vertexColors: true, roughness: 0.7 })
+  if (maps) { g = g.clone(); g.deleteAttribute('color'); g.userData = {} }
+  const mesh = new THREE.Mesh(mergeVertices(g.toNonIndexed()), material)
   mesh.name = name
   return new Blob([await new GLTFExporter().parseAsync(mesh, { binary: true }) as ArrayBuffer], { type: 'model/gltf-binary' })
 }

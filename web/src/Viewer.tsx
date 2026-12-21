@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls as Controls } from 'three-stdlib'
-import { simplify, useSource, type Source } from './mesh'
+import { simplify, useSource, type Maps, type Source } from './mesh'
 import { useStore, type Light, type Surface } from './store'
 
 const LIGHTS: Record<Light, { sky: number; ground: string; key: number; at: [number, number, number]; fill: number; rim: number }> = {
@@ -66,16 +66,17 @@ const CLAY = new THREE.Color('#a9a7a3')
 function Body({ geometry, surface, reveal }: { geometry: THREE.BufferGeometry; surface: Surface; reveal: boolean }) {
   const mix = useRef({ value: reveal || surface !== 'colour' ? 0 : 1 })
   const hold = useRef(reveal ? 0.7 : 0)
+  const maps = geometry.userData.maps as Maps | undefined
   const material = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, ...maps })
     m.onBeforeCompile = s => {
       s.uniforms.uMix = mix.current
       s.uniforms.uClay = { value: CLAY }
       s.fragmentShader = 'uniform float uMix;\nuniform vec3 uClay;\n' + s.fragmentShader
-        .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(uClay, vColor.rgb, uMix);')
+        .replace('#include <color_fragment>', 'diffuseColor.rgb = mix(uClay, diffuseColor.rgb * vColor.rgb, uMix);')
     }
     return m
-  }, [])
+  }, [maps])
   useFrame((_, dt) => {
     if (hold.current > 0) { hold.current -= dt; return }
     mix.current.value = THREE.MathUtils.damp(mix.current.value, surface === 'colour' ? 1 : 0, reveal ? 2.4 : 9, dt)
