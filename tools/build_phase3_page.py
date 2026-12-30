@@ -88,12 +88,11 @@ TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Phase 3: engine-ready models</title>
 <meta name="claude:search" content="A progress report for a text and photo to 3D game asset generator. A 3D viewer shows each model at three levels of detail with its collision hulls, followed by the pipeline steps in pictures, before and after fixes, and a table of triangle counts, sizes and engine checks. Dark studio look with an amber accent.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5/index.css" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--bg:#262626;--panel:#1b1b1b;--raised:#303030;--line:#3a3a3a;--ink:#f1f0ee;--soft:#b5b3af;--lamp:#f0cb5d;--good:#8fc98f;--warn:#f09a78}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans","Segoe UI",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans Variable","Instrument Sans","Segoe UI",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2,h3,p,ul,ol,figure{margin:0;padding:0}ul,ol{list-style:none}
 .scroll{overflow-x:auto}html{scroll-padding-top:24px}
 main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
