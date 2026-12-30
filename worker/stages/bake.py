@@ -98,7 +98,8 @@ def camera_points(pos, cam):
 
 
 def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float = 24, soft: float = 3):
-    """photos: list of (rgba uint8 HxWx4, camera, priority). -> colour per texel (0..1), how well it was seen (0..1), best photo index."""
+    """photos: list of (rgba uint8 HxWx4, camera, priority[, mirrored]). Mirrored photos only paint
+    where no real photo sees the surface (so writing never reads backwards). -> colour per texel (0..1), how well it was seen (0..1), best photo index."""
     pos = torch.tensor(tex["pos"], dtype=torch.float32, device=device)
     nor = torch.tensor(tex["nor"], dtype=torch.float32, device=device)
     broad = torch.tensor(broad_normals(tex), dtype=torch.float32, device=device)
@@ -107,7 +108,12 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
     hi, hi_w = torch.zeros(N, 3, device=device), torch.zeros(N, device=device)
     best, best_w = torch.full((N,), -1, device=device), torch.zeros(N, device=device)
     sure = torch.zeros(N, device=device)
-    for i, (rgba, cam, pri) in enumerate(photos):
+    order = sorted(range(len(photos)), key=lambda i: len(photos[i]) > 3 and photos[i][3])  # real photos first
+    real = None
+    for i in order:
+        rgba, cam, pri = photos[i][:3]
+        if len(photos[i]) > 3 and photos[i][3] and real is None:
+            real = (sure == 0).float()  # surface no real photo saw
         h, w = rgba.shape[:2]
         p = camera_points(pos, cam)
         q, qb = camera_points(nor, cam), camera_points(broad, cam)
@@ -156,6 +162,8 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
         inside = F.grid_sample(solid, grid, mode="bilinear", align_corners=False)[0, 0, 0]
         use = vis & (facing > grazing) & (exact > 0.08) & (inside > 0.5)
         edge = ((facing - grazing) / 0.3).clamp(0, 1) ** 2 * inside * fade ** 2
+        if real is not None:
+            use = use & (real > 0)
         ws = torch.where(use, facing ** sharp * edge * pri, 0) + torch.where(use, 1e-12 * pri, 0)
         wl = torch.where(use, facing ** soft * edge * pri ** 0.25, 0) + torch.where(use, 1e-12 * pri, 0)
         hi += (full - base) * ws[:, None]; hi_w += ws
@@ -167,7 +175,7 @@ def paint(tex, photos, device: str = "cuda", grazing: float = 0.25, sharp: float
     return col.clamp(0, 1).cpu().numpy(), sure.cpu().numpy(), best.cpu().numpy()
 
 
-def fill_unseen(tex, col, seen, ref: int = 12_000):
+def fill_unseen(tex, col, seen, ref: int = 12_000, car: bool = False):
     """Points no photo saw take a smooth average of nearby painted points that face the same way.
     Points seen only at a steep angle are mixed towards that average, so the painted area has no hard edge."""
     if (seen >= 1).all():
@@ -189,7 +197,17 @@ def fill_unseen(tex, col, seen, ref: int = 12_000):
     w = 1 / (d ** 2 + 1e-4)
     out = col.copy()
     a = seen[dst, None]
-    out[dst] = a * col[dst] + (1 - a) * (val[j] * w[..., None]).sum(1) / w.sum(1, keepdims=True)
+    guess = (val[j] * w[..., None]).sum(1) / w.sum(1, keepdims=True)
+    if car:  # flat tops are body colour (never window black); tyres, arches and the floor are dark
+        ramp = lambda x, lo, hi: np.clip((x - lo) / (hi - lo), 0, 1)[:, None]
+        up, y = broad_normals(tex)[dst, 1], tex["pos"][dst, 1]
+        y0, y1 = np.percentile(tex["pos"][:, 1], [0.1, 99.9])
+        h = (y - y0) / (y1 - y0)
+        top = ramp(up, 0.86, 0.93) * ramp(h, 0.35, 0.45)
+        guess = guess * (1 - top) + np.median(col[src], 0) * top
+        low = 1 - ramp(h, 0.2, 0.32)
+        guess = guess * (1 - low) + 0.035 * low
+    out[dst] = a * col[dst] + (1 - a) * guess
     return out
 
 

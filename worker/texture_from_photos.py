@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--photo", action="append", required=True, metavar="FILE:ANGLE[:PRIORITY]")
     ap.add_argument("--skip", action="append", default=[], metavar="NAME:x0,y0,x1,y1")
     ap.add_argument("--symmetric", action="store_true")
+    ap.add_argument("--car", action="store_true", help="unseen roof takes the body colour, unseen tyres and floor go dark")
     ap.add_argument("--faces", type=int, default=40_000)
     ap.add_argument("--size", type=int, default=4096)
     ap.add_argument("--roughness", type=float, default=0.85,
@@ -89,10 +90,10 @@ def main():
         im = skip_boxes(im, [[float(q) for q in s.split(":")[1].split(",")] for s in args.skip if s.split(":")[0] == name])
         use.append((im, cams[name], pri))
         if args.symmetric:
-            use.append((im[:, ::-1].copy(), flipped(cams[name], im.shape[1]), pri * 1e-4))
+            use.append((im[:, ::-1].copy(), flipped(cams[name], im.shape[1]), pri, True))
     col, seen, _ = bake.paint(tex, use, "cuda" if torch.cuda.is_available() else "cpu")
     say(f"painted, {(seen > 0).mean():.0%} of the surface seen in a photo")
-    col = bake.fill_unseen(tex, col, seen)
+    col = bake.fill_unseen(tex, col, seen, car=args.car)
     color = bake.to_image(tex, col, args.size)
     normal = bake.normal_map(tex, v, f, uv, dv, df, args.size)
     normal = bake.to_image(tex, normal[tex["r"], tex["c"]], args.size)
