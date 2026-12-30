@@ -47,7 +47,7 @@ function GameReady({ model }: { model: Model }) {
         <div><dt>Collision</dt><dd>{g.hulls} hulls, fill {Math.round(g.fill * 100)}%</dd></div>
       </dl>
       <label className="switch"><input type="checkbox" checked={hulls} onChange={e => set({ hulls: e.target.checked })} /><span>Show collision</span></label>
-      <p className="hint">Height {g.heightSource === 'given' ? 'from the real car' : `is a ${g.heightSource} value`}. Pivot at the bottom centre, Y up, front facing +Z.</p>
+      <p className="hint">Height: {g.heightSource === 'given' ? 'the real one' : g.heightSource}. Pivot at the bottom centre, Y up, front facing +Z.</p>
     </section>
     <section>
       <button type="button" className="row between checks-head" aria-expanded={open} onClick={() => setOpen(!open)}>
