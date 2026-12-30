@@ -12,6 +12,7 @@ interface State {
   focus: { kind: 'model' | 'run'; id: string } | null
   surface: Surface; light: Light; spin: boolean; compare: string | null
   polygons: Record<string, number>; fixedPolygons: boolean
+  lod: Record<string, number>; hulls: boolean
   draft: Draft; toast: string | null; fresh: string | null
   set: (p: Partial<State>) => void
   edit: (p: Partial<Draft>) => void
@@ -23,7 +24,7 @@ interface State {
 let timer = 0
 export const useStore = create<State>((set, get) => ({
   ready: false, models: [], runs: [], focus: null,
-  surface: 'colour', light: 'studio', spin: false, compare: null, polygons: {}, fixedPolygons: false,
+  surface: 'colour', light: 'studio', spin: false, compare: null, polygons: {}, fixedPolygons: false, lod: {}, hulls: false,
   draft: { prompt: '', polygons: 20_000, settings: DEFAULTS }, toast: null, fresh: null,
   set: p => set(p),
   edit: p => set(s => ({ draft: { ...s.draft, ...p } })),

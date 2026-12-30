@@ -248,3 +248,23 @@ button.tile { animation: arrive .6s var(--ease); }
   .track li:not(.now) span { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* engine-ready models */
+.facts { display: grid; gap: 4px; margin: 4px 0 0; }
+.facts div { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.switch { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; width: fit-content; }
+.switch input { accent-color: var(--lamp); width: 15px; height: 15px; margin: 0; }
+.checks-head { width: 100%; text-align: left; }
+.checks-head span { font-size: 13px; }
+.checks-head .good { color: #8fc98f; }
+.checks-head .warn { color: var(--lamp); }
+.checks { display: grid; gap: 8px; margin: 2px 0 0; padding: 0; list-style: none; }
+.checks li { display: flex; gap: 8px; font-size: 13px; }
+.checks li svg { flex: none; margin-top: 2px; color: #8fc98f; }
+.checks li.bad svg { color: #e08a7a; }
+.checks li div { display: grid; }
+.checks li span { color: var(--soft); }
+.save { display: grid; }
+.save .text-btn { justify-self: center; margin-top: 6px; }

@@ -13,6 +13,13 @@ export interface Request {
   from?: { model: string; stage: 'pick' | 'views' | 'shape' | 'prompt' } // redo or branch
 }
 
+/** Engine-ready files: lighter copies (LODs), collision hulls and the checks they passed. Sizes in metres. */
+export interface Lod { mesh: string; triangles: number; texture: number; density: number; mb: number }
+export interface Game {
+  lods: Lod[]; collision: string; hulls: number; fill: number; size: [number, number, number]; heightSource: string
+  checks: { name: string; ok: boolean; detail: string }[]
+}
+
 export interface Model {
   id: string; name: string; prompt: string; mesh: string; thumb: string
   polygons: number; match: number; seconds: number; attempts: number
@@ -21,6 +28,7 @@ export interface Model {
   version: number; note: string
   max?: number // triangles in the finished model, when it has fewer than full detail
   textured?: boolean
+  game?: Game
   photos?: boolean // made from the user's own photos; candidates holds them
 }
 

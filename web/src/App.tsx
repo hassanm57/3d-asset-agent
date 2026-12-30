@@ -1,14 +1,66 @@
-import { ArrowDown, ArrowUp, Columns2, Download, Plus, Rotate3d, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Columns2, Download, Plus, Rotate3d, X } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BufferGeometry } from 'three'
 import { Composer } from './Composer'
-import { saveFile, toGlb } from './mesh'
+import { original, saveFile, toGlb } from './mesh'
 import { api, demo } from './mock'
 import { RunStage } from './RunStage'
 import { useStore, type Light, type Surface } from './store'
 import type { Model, Run } from './types'
 import { minutes, PolygonField, PolygonSlider, Popover, PRESETS, Segmented } from './ui'
 import { Viewer } from './Viewer'
+
+/** What the main view shows: an engine-ready model shows its chosen LOD file as made, others the live slider. */
+const shownOf = (m: Model, lod: Record<string, number>, polygons: Record<string, number>) => {
+  const L = m.game?.lods[lod[m.id] ?? 0]
+  return L ? { url: L.mesh, triangles: L.triangles } : { url: m.mesh, triangles: polygons[m.id] ?? m.polygons }
+}
+const metres = (x: number) => `${x.toFixed(2)} m`
+
+function GameReady({ model }: { model: Model }) {
+  const { lod, hulls, set, say } = useStore()
+  const g = model.game!, i = lod[model.id] ?? 0, L = g.lods[i]
+  const [open, setOpen] = useState(false)
+  const passed = g.checks.filter(c => c.ok).length
+  const file = (f: string) => `${model.name.replace(/\W+/g, '_')}_${f}.glb`
+  const get = async (url: string, name: string) => {
+    try { await saveFile(name, await original(url)); say(`${name} saved`) } catch { say('The file was not saved. Try again.') }
+  }
+  useEffect(() => setOpen(false), [model.id])
+  return <>
+    <section>
+      <h2>Detail level</h2>
+      <Segmented label="Detail level" value={String(i)} options={g.lods.map((_, k) => [String(k), `LOD${k}`] as [string, string])}
+        onChange={v => set({ lod: { ...lod, [model.id]: +v } })} />
+      <dl className="facts">
+        <div><dt>Triangles</dt><dd>{L.triangles.toLocaleString()}</dd></div>
+        <div><dt>Textures</dt><dd>{L.texture} px</dd></div>
+        <div><dt>Texture detail</dt><dd>{Math.round(L.density)} px per metre</dd></div>
+        <div><dt>File</dt><dd>{L.mb.toFixed(1)} MB</dd></div>
+      </dl>
+      <p className="hint">{['Close up.', 'Middle distance.', 'Far away.'][i] ?? ''} Each level has its own texture, baked from the full model.</p>
+    </section>
+    <section>
+      <h2>Size and collision</h2>
+      <dl className="facts">
+        <div><dt>Width × height × length</dt><dd>{g.size.map(metres).join(' × ')}</dd></div>
+        <div><dt>Collision</dt><dd>{g.hulls} hulls, fill {Math.round(g.fill * 100)}%</dd></div>
+      </dl>
+      <label className="switch"><input type="checkbox" checked={hulls} onChange={e => set({ hulls: e.target.checked })} /><span>Show collision</span></label>
+      <p className="hint">Height {g.heightSource === 'given' ? 'from the real car' : `is a ${g.heightSource} value`}. Pivot at the bottom centre, Y up, front facing +Z.</p>
+    </section>
+    <section>
+      <button type="button" className="row between checks-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <h2>Engine checks</h2><span className={passed === g.checks.length ? 'good' : 'warn'}>{passed} of {g.checks.length} pass</span></button>
+      {open && <ul className="checks">{g.checks.map(c => <li key={c.name} className={c.ok ? '' : 'bad'}>
+        {c.ok ? <Check size={14} /> : <X size={14} />}<div><b>{c.name}</b><span>{c.detail}</span></div></li>)}</ul>}
+    </section>
+    <div className="save">
+      <button type="button" className="primary" onClick={() => get(L.mesh, file(`LOD${i}`))}><Download size={17} /><span>Download LOD{i}</span></button>
+      <button type="button" className="text-btn" onClick={() => get(g.collision, file('collision'))}>Download collision hulls</button>
+    </div>
+  </>
+}
 
 const LIGHTS: [Light, string][] = [['studio', 'Studio'], ['daylight', 'Daylight'], ['side', 'Side light'], ['even', 'Even']]
 const focusPrompt = () => document.querySelector<HTMLElement>('.composer textarea')?.focus()
@@ -114,12 +166,13 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
       <p className={more ? 'open' : ''}>{model.prompt || 'Made from your picture'}</p>
       {model.prompt.length > 100 && <button type="button" className="text-btn" onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show all'}</button>}
     </div>
-    <section>
+    {!model.game && <section>
       <div className="row between"><h2>Polygons</h2><PolygonField value={n} onChange={setN} /></div>
       <PolygonSlider value={n} onChange={setN} max={model.max} />
       <div className="ticks">{presets.map(p => <button key={p.name} type="button" aria-pressed={p.n === n} onClick={() => setN(p.n)}>{p.name}</button>)}</div>
       {fixedPolygons ? <p className="hint">This browser blocks the polygon tool, so you are seeing full detail.</p> : n < 8_000 && !model.textured && <p className="hint">Colour gets softer this low, because this model has no texture yet.</p>}
-    </section>
+    </section>}
+    {model.game && <GameReady model={model} />}
     <section>
       <h2>How it was made</h2>
       {model.photos ? <>
@@ -137,7 +190,7 @@ function Inspector({ model, geometry }: { model: Model; geometry: RefObject<Buff
     </section>
     {versions.length > 1 && <section><h2>Versions</h2><ul className="versions">{versions.map(v => <li key={v.id}>
       <button type="button" aria-current={v.id === model.id} onClick={() => set({ focus: { kind: 'model', id: v.id } })}><b>{v.version}</b><span>{v.note}</span></button></li>)}</ul></section>}
-    <div className="save"><button type="button" className="primary" onClick={save}><Download size={17} /><span>Download GLB</span></button></div>
+    {!model.game && <div className="save"><button type="button" className="primary" onClick={save}><Download size={17} /><span>Download GLB</span></button></div>}
   </aside>
 }
 
@@ -159,7 +212,7 @@ function ComparePane({ id, left }: { id: string; left: number }) {
 const IDEAS = ['Wooden barrel with a brass tap', 'Glass flask of green poison', 'Iron-bound treasure chest', 'Desert knight in a long coat']
 
 export function App() {
-  const { ready, focus, models, runs, compare, polygons, toast, fresh, edit } = useStore()
+  const { ready, focus, models, runs, compare, polygons, lod, hulls, toast, fresh, edit } = useStore()
   const geometry = useRef<BufferGeometry | null>(null)
   const model = focus?.kind === 'model' ? models.find(m => m.id === focus.id) : undefined
   const run = focus?.kind === 'run' ? runs.find(r => r.id === focus.id) : undefined
@@ -168,8 +221,8 @@ export function App() {
     <Header model={model} runs={runs} />
     <Library />
     <main>
-      {model && <div className="pane"><Viewer id="a" url={model.mesh} triangles={polygons[model.id] ?? model.polygons} reveal={fresh === model.id} onGeometry={g => { geometry.current = g }} />
-        {compare && <div className="pane-foot left"><b>{model.name}</b><span>{(polygons[model.id] ?? model.polygons).toLocaleString()} triangles</span></div>}</div>}
+      {model && <div className="pane"><Viewer id="a" {...shownOf(model, lod, polygons)} collision={hulls ? model.game?.collision : undefined} reveal={fresh === model.id} onGeometry={g => { geometry.current = g }} />
+        {compare && <div className="pane-foot left"><b>{model.name}</b><span>{shownOf(model, lod, polygons).triangles.toLocaleString()} triangles</span></div>}</div>}
       {model && compare && <ComparePane id={compare} left={polygons[model.id] ?? model.polygons} />}
       {run && <RunStage key={run.id} run={run} />}
       {!model && !run && <div className="blank"><h1>What do you want to make?</h1><p>One object works best. Add a picture if you already have one.</p>

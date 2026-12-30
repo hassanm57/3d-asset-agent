@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls as Controls } from 'three-stdlib'
-import { simplify, useSource, type Maps, type Source } from './mesh'
+import { hulls, simplify, useSource, type Maps, type Source } from './mesh'
 import { useStore, type Light, type Surface } from './store'
 
 const LIGHTS: Record<Light, { sky: number; ground: string; key: number; at: [number, number, number]; fill: number; rim: number }> = {
@@ -109,9 +109,27 @@ function Shadow({ source, opacity }: { source: Source; opacity: number }) {
   return <mesh rotation-x={-Math.PI / 2} position-y={-0.003}><planeGeometry args={[4, 4]} /><meshBasicMaterial map={map} transparent opacity={opacity} depthWrite={false} toneMapped={false} /></mesh>
 }
 
-interface Props { id: string; url: string; triangles: number; surface?: Surface; reveal?: boolean; onGeometry?: (g: THREE.BufferGeometry) => void }
+/** Collision hulls over the model: see-through amber with their edges drawn. */
+function Hulls({ url, source }: { url: string; source: Source }) {
+  const [parts, set] = useState<{ fill: THREE.BufferGeometry; edges: THREE.EdgesGeometry }[]>([])
+  useEffect(() => {
+    let live = true
+    hulls(url).then(gs => {
+      if (!live) return
+      set(gs.map(g => { const fill = source.fit(g); return { fill, edges: new THREE.EdgesGeometry(fill, 20) } }))
+    }, () => set([]))
+    return () => { live = false }
+  }, [url, source])
+  useEffect(() => () => parts.forEach(p => { p.fill.dispose(); p.edges.dispose() }), [parts])
+  return <>{parts.map((p, i) => <group key={i}>
+    <mesh geometry={p.fill} renderOrder={2}><meshBasicMaterial color="#f2b134" transparent opacity={0.16} depthWrite={false} /></mesh>
+    <lineSegments geometry={p.edges} renderOrder={3}><lineBasicMaterial color="#f2b134" transparent opacity={0.85} /></lineSegments>
+  </group>)}</>
+}
 
-export function Viewer({ id, url, triangles, surface: forced, reveal = false, onGeometry }: Props) {
+interface Props { id: string; url: string; triangles: number; collision?: string; surface?: Surface; reveal?: boolean; onGeometry?: (g: THREE.BufferGeometry) => void }
+
+export function Viewer({ id, url, triangles, collision, surface: forced, reveal = false, onGeometry }: Props) {
   const { source, error } = useSource(url)
   const surface = useStore(s => s.surface), light = useStore(s => s.light)
   const [shown, setShown] = useState<{ url: string; g: THREE.BufferGeometry } | null>(null)
@@ -154,6 +172,7 @@ export function Viewer({ id, url, triangles, surface: forced, reveal = false, on
         {shown?.url === url && <>
           <Body key={url} geometry={shown.g} surface={forced ?? surface} reveal={reveal} />
           {source && <Shadow source={source} opacity={light === 'even' ? 0.35 : 0.8} />}
+          {source && collision && <Hulls url={collision} source={source} />}
         </>}
         <Rig id={id} />
       </Canvas>
