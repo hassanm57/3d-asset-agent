@@ -51,7 +51,8 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--kind", choices=list(post.BUDGETS), default="prop")
     ap.add_argument("--height", type=float, help="real height in metres")
-    ap.add_argument("--real", help="real width,length in metres, to report how far the shape is off")
+    ap.add_argument("--height-source", default="given", help="where --height came from, e.g. 'estimate'")
+    ap.add_argument("--real-length", type=float, help="real length in metres, to report how far the shape is off")
     ap.add_argument("--what", help="what it is, for asking the LLM its height")
     ap.add_argument("--source", default="")
     ap.add_argument("--models", default="Hunyuan3D-2mv,BiRefNet")
@@ -69,7 +70,7 @@ def main():
     size = color.shape[0]
     say(f"LOD0 {len(f)} triangles, {size} px textures; dense mesh {len(df)} triangles")
 
-    height, how = args.height, "given"
+    height, how = args.height, args.height_source
     if height is None and args.what:
         height, how = post.ask_height(args.what), "local LLM"
     if height is None:
@@ -121,11 +122,9 @@ def main():
          f"{len(hl)} hulls, largest {max(len(h.faces) for h in hl)} triangles"),
         ("Colliders fill the shape", cover >= 0.9 and extra <= 0.35, f"fill {cover:.0%}, extra {extra:.0%}"),
     ]
-    if args.real:  # the shape model guesses proportions; say how far they are from the real thing
-        rw, rl = (float(x) for x in args.real.split(","))
-        w, ln = hi[0] - lo[0], hi[2] - lo[2]
-        checks.append(("Proportions match the real one", abs(w / rw - 1) < 0.08 and abs(ln / rl - 1) < 0.08,
-                       f"width {w:.2f} m (real {rw:.2f}, {w / rw - 1:+.0%}), length {ln:.2f} m (real {rl:.2f}, {ln / rl - 1:+.0%})"))
+    if args.real_length:  # the shape model guesses proportions; say how far they are from the real thing
+        ln, rl = hi[2] - lo[2], args.real_length
+        checks.append(("Length matches the real one", abs(ln / rl - 1) < 0.05, f"{ln:.2f} m, real {rl:.2f} m ({ln / rl - 1:+.0%})"))
     meta = {"name": args.name, "kind": args.kind, "source": args.source, "units": "metres", "up": "+Y", "front": "+Z",
             "pivot": "bottom centre", "size_m": [round(float(x), 3) for x in hi - lo], "height_source": how,
             "lods": info, "collision": {"file": f"{args.name}_collision.glb", "hulls": len(hl), "fill": round(cover, 3),
