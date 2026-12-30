@@ -21,8 +21,8 @@ from . import bake
 from .render import rotate_y
 
 # triangles for LOD0, LOD1, LOD2 and number of collision hulls
-BUDGETS = {"vehicle": ((80_000, 25_000, 6_000), 24), "prop": ((20_000, 6_000, 1_500), 8),
-           "character": ((30_000, 10_000, 3_000), 16)}
+BUDGETS = {"vehicle": ((80_000, 25_000, 6_000), 24), "prop": ((20_000, 6_000, 1_500), 24),
+           "character": ((30_000, 10_000, 3_000), 24)}
 TYPICAL_HEIGHT = {"vehicle": 1.5, "prop": 0.9, "character": 1.8}
 
 
@@ -61,6 +61,13 @@ def align(dense_v, v):
 def lod(src, dense_v, dense_f, faces: int, size: int):
     """A lighter mesh with its own atlas. src = LOD0 as a texel cloud {pos, nor, rgb}."""
     v, f = bake.lighten(dense_v, dense_f, faces)
+    if len(f) > faces * 1.05:  # keeping the topology can stop short on thin parts: allow it to change there
+        import pymeshlab as ml
+        ms = ml.MeshSet()
+        ms.add_mesh(ml.Mesh(v, f))
+        ms.meshing_decimation_quadric_edge_collapse(targetfacenum=faces, qualitythr=0.3, preservenormal=True,
+                                                    preservetopology=False, planarquadric=True, autoclean=True)
+        v, f = ms.current_mesh().vertex_matrix().astype(np.float64), ms.current_mesh().face_matrix().astype(np.int64)
     v, n, f, uv = bake.unwrap(v, f, size, padding=max(2, size // 680))
     tex = bake.texels(v, n, f, uv, size)
     # nearest LOD0 texel that faces the same way (so thin parts don't take the other side's colour)
@@ -87,20 +94,35 @@ def place(v, height):
     return s, o
 
 
-def collision(v, f, hulls: int, max_points: int = 48):
-    """Approximate convex decomposition: fill the shape with voxels, split them into k blobs, wrap each blob."""
+def solid_voxels(v, f, res: int = 64):
+    """Inside of the shape as voxels, even when the surface has small holes: thicken the skin to close them,
+    flood the empty space from outside, take what the flood can't reach, then thin the skin back."""
+    from scipy import ndimage
     mesh = trimesh.Trimesh(v, f, process=False)
-    pitch = np.ptp(v, 0).max() / 56
-    vox = mesh.voxelized(pitch).fill()
-    pts = vox.points
+    pitch = np.ptp(v, 0).max() / res
+    shell = mesh.voxelized(pitch)
+    m = np.pad(shell.matrix, 4)
+    thick = ndimage.binary_dilation(m, iterations=2)
+    lab, _ = ndimage.label(~thick)
+    outside = lab == lab[0, 0, 0]
+    solid = ndimage.binary_erosion(~outside, iterations=2) | m
+    idx = np.argwhere(solid) - 4
+    pts = trimesh.transform_points(idx.astype(float), shell.transform)
+    return pts, pitch
+
+
+def collision(v, f, hulls: int, max_points: int = 48):
+    """Approximate convex decomposition: split the solid voxels into k blobs and wrap each blob, corners included,
+    so the hulls cover the voxels fully. -> hulls, share of the shape they fill, extra volume outside it."""
+    pts, pitch = solid_voxels(v, f)
     _, lab = kmeans2(pts, hulls, minit="++", seed=0)
-    near = cKDTree(pts).query(v)[1]  # surface points join the blob they touch, so hulls hug the skin
+    off = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]) * pitch * 0.5
     out = []
     for k in range(hulls):
-        p = np.concatenate([pts[lab == k], v[lab[near] == k]])
-        if len(p) < 8:
+        p = pts[lab == k]
+        if len(p) < 2:
             continue
-        h = trimesh.convex.convex_hull(p)
+        h = trimesh.convex.convex_hull((p[:, None] + off[None]).reshape(-1, 3))
         if len(h.vertices) > max_points:  # engines limit convex colliders (Unity: 255 triangles)
             q = np.asarray(h.vertices)
             keep = [int(np.argmax(np.linalg.norm(q - q.mean(0), axis=1)))]
@@ -110,12 +132,17 @@ def collision(v, f, hulls: int, max_points: int = 48):
                 d = np.minimum(d, np.linalg.norm(q - q[keep[-1]], axis=1))
             h = trimesh.convex.convex_hull(q[keep])
         out.append(h)
-    # how well the hulls fill the shape, measured on a voxel grid around it
-    grid = trimesh.voxel.creation.voxelize(trimesh.convex.convex_hull(v), pitch).points
-    inside_mesh = vox.is_filled(grid)
+    # measure on the voxel grid, offset by half a voxel so points fall between centres
+    lo, hi = v.min(0) - pitch, v.max(0) + pitch
+    axes = [np.arange(a, b, pitch) + pitch * 0.25 for a, b in zip(lo, hi)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    inside_mesh = cKDTree(pts).query(grid, distance_upper_bound=pitch * 0.5, p=np.inf)[0] < np.inf
     inside_hull = np.zeros(len(grid), bool)
     for h in out:
-        inside_hull |= (((grid[:, None] - h.triangles[:, 0][None]) * h.face_normals[None]).sum(-1) <= 1e-6).all(1)
+        planes = np.concatenate([h.face_normals, -(h.face_normals * h.triangles[:, 0]).sum(1, keepdims=True)], 1)
+        for i in range(0, len(grid), 100_000):  # in chunks: points x faces would not fit in memory at once
+            g = grid[i:i + 100_000]
+            inside_hull[i:i + 100_000] |= (g @ planes[:, :3].T + planes[:, 3] <= 1e-6).all(1)
     cover = (inside_mesh & inside_hull).sum() / max(1, inside_mesh.sum())
     extra = (~inside_mesh & inside_hull).sum() / max(1, inside_mesh.sum())
     return out, float(cover), float(extra)
