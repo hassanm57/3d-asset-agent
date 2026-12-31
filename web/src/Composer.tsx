@@ -1,6 +1,5 @@
 import { ArrowUp, GitBranch, ImagePlus, SlidersHorizontal, Triangle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api } from './mock'
 import { DEFAULTS, useStore } from './store'
 import { PolygonField, PolygonSlider, Popover, PRESETS } from './ui'
 
@@ -10,7 +9,7 @@ export function Composer() {
   const [drag, setDrag] = useState(false)
   const [, recheck] = useState(0)
   const branch = models.find(m => m.id === draft.branch)
-  const gpu = api.gpu()
+  const gpu = useStore(s => s.gpu)
   const s = draft.settings
   const setting = (p: Partial<typeof s>) => edit({ settings: { ...s, ...p } })
   const preset = PRESETS.find(p => p.n === draft.polygons)

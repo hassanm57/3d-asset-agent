@@ -15,7 +15,8 @@ const cache = new Map<string, Promise<Source>>()
 async function parse(url: string) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const bytes = Uint8Array.from(atob((await res.json()).glb), c => c.charCodeAt(0))
+  // the demo wraps files as {"glb": base64}; the job server sends plain .glb files
+  const bytes = url.endsWith('.glb') ? new Uint8Array(await res.arrayBuffer()) : Uint8Array.from(atob((await res.json()).glb), c => c.charCodeAt(0))
   return { gltf: await new GLTFLoader().parseAsync(bytes.buffer, ''), bytes }
 }
 

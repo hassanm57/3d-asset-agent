@@ -22,6 +22,26 @@ from . import pipeline
 ROOT = Path(__file__).resolve().parent.parent  # the t3d folder: worker/, outputs/
 JOBS = ROOT / "outputs" / "jobs"
 STEP = re.compile(r"(\d+)/(\d+) \[")  # tqdm: " 12/50 [00:03<00:09"
+# free video memory (GB) a stage needs, from peak use in earlier runs (MV-Adapter: 13.8 GB allocated).
+# Starting with less makes Windows spill into system RAM, and a 95 s stage takes hours.
+HEAVY = re.compile(r"llama|ollama|lm ?studio|kobold|comfy|blender|unity|unreal|stable|vllm", re.I)
+NEEDS = {"paint": 10.5, "views": 14.0, "shape": 7.0, "colour": 2.0, "game": 0.5}
+
+
+def vram() -> dict:
+    """{totalGb, freeGb, holder?}: holder is the biggest other program, when Windows tells (often it says N/A)."""
+    q = lambda what: subprocess.run(["nvidia-smi", f"--query-{what}", "--format=csv,noheader,nounits"],
+                                    capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+    total, used = (float(x) / 1024 for x in q("gpu=memory.total,memory.used")[0].split(","))
+    v = {"totalGb": round(total, 1), "freeGb": round(total - used, 1)}
+    names = [a.rsplit(",", 1)[0].strip().split("\\")[-1].removesuffix(".exe")
+             for a in q("compute-apps=process_name,used_memory")]
+    # every desktop app shows up here (dwm, explorer, Edge...), and Windows rarely gives sizes: name only
+    # programs known to hold a lot of video memory
+    heavy = [n for n in names if HEAVY.search(n)]
+    if used > 3:  # the desktop itself takes 1-3 GB
+        v["holder"] = heavy[0] if heavy else "another program"
+    return v
 
 
 class Hub:
@@ -172,6 +192,7 @@ class Hub:
                         self.save(run)
                         return
                 continue
+            self.wait_for_memory(run, stage)
             t0 = time.time()
             self.patch(run, stage=stage, progress=0, left=self.left(run, stage, 0), detail=pipeline.DETAIL[stage])
             self.save(run)
@@ -195,8 +216,26 @@ class Hub:
             self.db.execute("delete from runs where id = ?", (run["id"],))
             self.db.commit()
 
+    def wait_for_memory(self, run: dict, stage: str):
+        need, said = NEEDS.get(stage, 0), None
+        while True:
+            if run["id"] in self.cancelled:
+                raise RuntimeError("cancelled")
+            try:
+                v = vram()
+            except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+                return  # can't tell: go ahead
+            if v["freeGb"] >= need:
+                return
+            who = v.get("holder", "another program")
+            text = f"Waiting for video memory: {who} is using it. This step needs {need:g} GB, {v['freeGb']:g} GB free"
+            if text != said:
+                self.patch(run, stage=stage, progress=0, detail=text)
+                said = text
+            time.sleep(10)
+
     def run_stage(self, run: dict, stage: str, cmd: list[str]):
-        log = open(JOBS / run["id"] / f"{stage}.log", "a", encoding="utf-8")
+        log = open(JOBS / run["id"] / f"{stage}.log", "a", encoding="utf-8", buffering=1)
         self.proc = subprocess.Popen([sys.executable, "-u", "-m", *cmd], cwd=ROOT, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1,
                                      env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -219,7 +258,7 @@ class Hub:
             m = STEP.search(line)
             if m:
                 k, n = int(m[1]), int(m[2])
-                if k == 0 and n > 1:
+                if k == 0 and n == 30:  # a new SDXL picture starts (30 steps each)
                     bars += 1
                 p, detail = pipeline.progress(stage, run, bars, k, n)
             else:

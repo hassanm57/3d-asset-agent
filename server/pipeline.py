@@ -55,7 +55,7 @@ def command(run: dict, stage: str, d: Path) -> list[str]:
         extra = ["--negative", s["avoid"]] if s.get("avoid") else []
         return ["worker.gen_views", subject, "--dir", str(d), "--until", "candidates",
                 "--candidates", str(s.get("pictures", 4)), "--seed", str(run["paint_seed"]), *extra]
-    if stage == "views":
+    if stage == "views" and n == run["request"]["settings"].get("viewSteps", 50):
         return ["worker.gen_views", subject, "--dir", str(d), "--pick", str(run["seed"]),
                 "--mv-steps", str(s.get("viewSteps", 50))]
     if stage == "shape":
@@ -77,11 +77,12 @@ def safe(name: str) -> str:
 
 def progress(stage: str, run: dict, bars: int, k: int, n: int) -> tuple[float | None, str | None]:
     """A tqdm step line -> (progress 0..1, detail text)."""
-    if stage == "paint":
+    # other bars show up too (loading weights, decoding): only trust bars with the stage's own step count
+    if stage == "paint" and n == 30:
         total = run["request"]["settings"].get("pictures", 4)
         i = min(total, max(1, bars))
         return ((i - 1) + k / n) / total * 0.9, f"Painting picture {i} of {total}"
-    if stage == "views":
+    if stage == "views" and n == run["request"]["settings"].get("viewSteps", 50):
         return 0.3 + 0.65 * k / n, f"Drawing six views, step {k} of {n}"
     if stage == "shape":
         return 0.25 + 0.6 * k / n, "Building the shape"

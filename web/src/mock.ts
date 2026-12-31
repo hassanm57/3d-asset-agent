@@ -40,10 +40,10 @@ function patch(run: Run, p: Partial<Run>) {
 }
 
 /** Seconds of recorded work left after the current stage. */
-const after = (run: Run, s: StageId) => run.stages.slice(run.stages.indexOf(s) + 1).reduce((t, x) => t + run.seconds[x], 0)
+const after = (run: Run, s: StageId) => run.stages.slice(run.stages.indexOf(s) + 1).reduce((t, x) => t + (run.seconds[x] ?? 0), 0)
 
 async function stage(run: Run, s: StageId, detail: (p: number) => string, onTick?: (p: number) => void) {
-  const total = run.seconds[s]
+  const total = run.seconds[s] ?? 1
   const t0 = performance.now()
   for (;;) {
     if (cancelled.has(run.id)) throw new Error('cancelled')
@@ -112,7 +112,7 @@ async function work(run: Run) {
     const model: Model = {
       id: id('m'), name: parent?.name ?? run.name, prompt: run.request.prompt, mesh: rec.mesh, polygons: run.request.polygons,
       thumb: run.views[1]?.img ?? run.candidates[0].img, match: rec.match, attempts: 1,
-      seconds: run.stages.reduce((t, s) => t + run.seconds[s], 0), candidates: run.candidates, chosen: run.chosen ?? 0, views: run.views,
+      seconds: run.stages.reduce((t, s) => t + (run.seconds[s] ?? 0), 0), candidates: run.candidates, chosen: run.chosen ?? 0, views: run.views,
       source: run.request.image, family, version, note: run.request.from ? notes[run.request.from.stage] : 'First version',
     }
     models.unshift(model)
@@ -145,7 +145,7 @@ export const api: Api = {
   },
   gpu: () => demo.memoryTaken ? { totalGb: 16, freeGb: 5.1, holder: 'llama-server' } : { totalGb: 16, freeGb: 14.6 },
   subscribe(on) { listeners.add(on); return () => { listeners.delete(on) } },
-  create(request) {
+  async create(request) {
     const rec = match(request)
     const parent = request.from && models.find(m => m.id === request.from!.model)
     const f = request.from?.stage
@@ -157,7 +157,7 @@ export const api: Api = {
       seconds: { ...rec.seconds, pick: 0 }, left: 0, detail: 'Waiting for its turn',
       candidates: reuse ? [...reuse.candidates] : [], chosen: reuse && f !== 'pick' ? reuse.chosen : null, views: f === 'shape' ? [...parent!.views] : [],
     }
-    run.left = stages.reduce((t, s) => t + run.seconds[s], 0)
+    run.left = stages.reduce((t, s) => t + (run.seconds[s] ?? 0), 0)
     runs.push(run)
     emit({ type: 'run', run: structuredClone(run) })
     next()

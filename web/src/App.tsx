@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BufferGeometry } from 'three'
 import { Composer } from './Composer'
 import { original, saveFile, toGlb } from './mesh'
-import { api, demo } from './mock'
+import { api, demo, live } from './api'
 import { RunStage } from './RunStage'
 import { useStore, type Light, type Surface } from './store'
 import type { Model, Run } from './types'
@@ -91,17 +91,19 @@ function Queue({ runs }: { runs: Run[] }) {
 
 function Status({ runs }: { runs: Run[] }) {
   const [, redraw] = useState(0)
-  const gpu = api.gpu()
+  const gpu = useStore(s => s.gpu)
   return <div className="status">
     <Popover align="right" label="GPU and mockup settings" button={<span className={gpu.holder ? 'gpu busy' : 'gpu'}>{gpu.freeGb.toFixed(1)} GB free</span>}>
       {() => <div className="stack">
         <h3>GPU PC</h3>
         <div className="meter"><i style={{ transform: `scaleX(${1 - gpu.freeGb / gpu.totalGb})` }} /></div>
         <p className="hint">{gpu.freeGb.toFixed(1)} of {gpu.totalGb} GB video memory free.{gpu.holder && ` ${gpu.holder} is holding the rest.`}</p>
+        {live ? <p className="hint">Connected to the job server on the GPU PC. Jobs run one at a time.</p> : <>
         <h3>Mockup</h3>
         <p className="hint">Nothing is connected yet, and these memory figures are examples. Runs replay your four recorded models faster than real time, so any new prompt ends as one of those.</p>
         <label className="field"><span>Replay speed</span><select value={demo.speed} onChange={e => { demo.speed = +e.target.value; redraw(x => x + 1) }}><option value={4}>4×</option><option value={12}>12×</option><option value={40}>40×</option></select></label>
-        <label className="field"><span>Pretend llama.cpp is running</span><input type="checkbox" checked={demo.memoryTaken} onChange={e => { demo.memoryTaken = e.target.checked; useStore.getState().edit({}) }} /></label>
+        <label className="field"><span>Pretend llama.cpp is running</span><input type="checkbox" checked={demo.memoryTaken} onChange={e => { demo.memoryTaken = e.target.checked; useStore.setState({ gpu: api.gpu() }) }} /></label>
+        </>}
       </div>}
     </Popover>
     <Queue runs={runs} />
@@ -129,7 +131,7 @@ function Library() {
   const { models, runs, focus, set } = useStore()
   const newest = models.filter((m, i) => models.findIndex(x => x.family === m.family) === i)
   const current = models.find(m => m.id === focus?.id)
-  const done = (r: Run) => 1 - r.left / Math.max(1, r.stages.reduce((t, s) => t + r.seconds[s], 0))
+  const done = (r: Run) => 1 - r.left / Math.max(1, r.stages.reduce((t, s) => t + (r.seconds[s] ?? 0), 0))
   return <nav className="library" aria-label="Your models">
     <button type="button" className="new" aria-label="New model" title="New model" onClick={() => { set({ focus: null, compare: null }); focusPrompt() }}><Plus size={20} /></button>
     {runs.map(r => {
@@ -212,7 +214,7 @@ function ComparePane({ id, left }: { id: string; left: number }) {
 const IDEAS = ['Wooden barrel with a brass tap', 'Glass flask of green poison', 'Iron-bound treasure chest', 'Desert knight in a long coat']
 
 export function App() {
-  const { ready, focus, models, runs, compare, polygons, lod, hulls, toast, fresh, edit } = useStore()
+  const { ready, focus, models, runs, compare, polygons, lod, hulls, toast, fresh, edit, offline } = useStore()
   const geometry = useRef<BufferGeometry | null>(null)
   const model = focus?.kind === 'model' ? models.find(m => m.id === focus.id) : undefined
   const run = focus?.kind === 'run' ? runs.find(r => r.id === focus.id) : undefined
@@ -225,7 +227,8 @@ export function App() {
         {compare && <div className="pane-foot left"><b>{model.name}</b><span>{shownOf(model, lod, polygons).triangles.toLocaleString()} triangles</span></div>}</div>}
       {model && compare && <ComparePane id={compare} left={polygons[model.id] ?? model.polygons} />}
       {run && <RunStage key={run.id} run={run} />}
-      {!model && !run && <div className="blank"><h1>What do you want to make?</h1><p>One object works best. Add a picture if you already have one.</p>
+      {offline && <div className="blank"><h1>Can't reach the GPU PC</h1><p>{offline}. Start the server there and the tunnel here (see docs/server.md), then reload.</p></div>}
+      {!offline && !model && !run && <div className="blank"><h1>What do you want to make?</h1><p>One object works best. Add a picture if you already have one.</p>
         <ul>{IDEAS.map(t => <li key={t}><button type="button" onClick={() => { edit({ prompt: t }); focusPrompt() }}>{t}</button></li>)}</ul></div>}
     </main>
     {model && <Inspector model={model} geometry={geometry} />}

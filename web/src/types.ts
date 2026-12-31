@@ -1,4 +1,4 @@
-export type StageId = 'paint' | 'cut' | 'pick' | 'views' | 'shape' | 'colour'
+export type StageId = 'paint' | 'cut' | 'pick' | 'views' | 'shape' | 'colour' | 'game'
 
 export interface Candidate { img: string; cut?: string; seed: number; ok?: boolean; reason?: string; suggested?: boolean }
 export interface View { az: number; img: string }
@@ -11,6 +11,7 @@ export interface Request {
   polygons: number
   settings: Settings
   from?: { model: string; stage: 'pick' | 'views' | 'shape' | 'prompt' } // redo or branch
+  kind?: 'prop' | 'vehicle' | 'character' // sets the triangle budgets of the detail levels
 }
 
 /** Engine-ready files: lighter copies (LODs), collision hulls and the checks they passed. Sizes in metres. */
@@ -35,7 +36,7 @@ export interface Model {
 export interface Run {
   id: string; name: string; request: Request
   status: 'queued' | 'running' | 'waiting' | 'failed'
-  stages: StageId[]; seconds: Record<StageId, number>
+  stages: StageId[]; seconds: Partial<Record<StageId, number>>
   stage: StageId; progress: number; left: number; detail: string
   candidates: Candidate[]; chosen: number | null; views: View[]; mesh?: string
   total?: number // how many pictures will be painted
@@ -50,6 +51,8 @@ export type RunEvent =
   | { type: 'order'; ids: string[] }
   | { type: 'removed'; id: string }
   | { type: 'done'; id: string; model: Model }
+  | { type: 'gpu'; gpu: Gpu }
+  | { type: 'models'; models: Model[] }
 
 export interface Gpu { totalGb: number; freeGb: number; holder?: string }
 
@@ -57,7 +60,7 @@ export interface Api {
   models(): Promise<Model[]>
   gpu(): Gpu
   subscribe(on: (e: RunEvent) => void): () => void
-  create(r: Request): string
+  create(r: Request): Promise<string>
   pick(run: string, index: number): void
   cancel(run: string): void
   reorder(ids: string[]): void

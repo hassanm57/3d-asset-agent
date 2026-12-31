@@ -1,11 +1,11 @@
 import { Check } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
-import { api } from './mock'
+import { api } from './api'
 import type { Run, StageId } from './types'
 import { minutes } from './ui'
 import { Viewer } from './Viewer'
 
-const NAMES: Record<StageId, string> = { paint: 'Paint', cut: 'Cut out', pick: 'Your pick', views: 'Six views', shape: 'Shape', colour: 'Colour' }
+const NAMES: Record<StageId, string> = { paint: 'Paint', cut: 'Cut out', pick: 'Your pick', views: 'Six views', shape: 'Shape', colour: 'Colour', game: 'Game-ready' }
 
 /** The quality checks' wording, in plain words. */
 const plain = (r = '') => {
@@ -21,7 +21,7 @@ function Track({ run }: { run: Run }) {
       {run.stages.map((s, i) => {
         const state = i < at ? 'done' : i === at ? 'now' : 'todo'
         const p = i < at ? 1 : i > at ? 0 : run.progress
-        return <li key={s} className={`${state} ${s === 'pick' ? 'pick' : ''}`} style={s === 'pick' ? undefined : { flexGrow: Math.max(16, run.seconds[s]) }} aria-current={i === at ? 'step' : undefined}>
+        return <li key={s} className={`${state} ${s === 'pick' ? 'pick' : ''}`} style={s === 'pick' ? undefined : { flexGrow: Math.max(16, run.seconds[s] ?? 0) }} aria-current={i === at ? 'step' : undefined}>
           <i><b style={{ transform: `scaleX(${p})` }} /></i><span>{NAMES[s]}</span>
         </li>
       })}
