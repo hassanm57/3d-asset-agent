@@ -137,3 +137,13 @@ uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url h
   Outline match with the photos after camera fitting: 0.96-0.98.
 - Limits: front wheels come out steered (as in the photo), fine text and wheel spokes are soft (vertex colours),
   reflections in the photos are baked into the paint.
+
+## Phase 3b: engine-ready assets (2026-12-31)
+
+- `worker/make_game_asset.py` turns a textured model into `<name>_LOD0/1/2.glb`, `<name>_collision.glb` (UCX_ hulls) and `<name>.json`.
+- Size in metres, pivot at the bottom centre, +Y up, front +Z. Height is given or a typical estimate (the local LLM estimate is used when llama-server runs).
+- LODs: each level is reduced from the dense mesh, re-unwrapped, colour copied from LOD0, normal map re-baked. Textures 4096/2048/1024 for cars.
+- Collision: solid voxels (holes closed, flood from outside), k-means into 24 blobs, convex hull per blob, at most 48 points (92 triangles).
+- Prompt props now get real textures from their 6 views (`texture_from_photos`).
+- Results: Alto 10/10 checks, Peugeot 9/10 (8% short), barrel 9/9, potion 9/9, crate 8/9 and knight 8/9 (collision adds 68% / 40% outside: thin bars, cape).
+- Progress page: `tools/build_phase3_page.py` (artifact "Phase 3: engine-ready models").
