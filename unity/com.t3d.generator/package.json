@@ -1,0 +1,8 @@
+{
+  "name": "com.t3d.generator",
+  "version": "0.1.0",
+  "displayName": "Text to 3D Generator",
+  "description": "Type a prompt in the Editor, the GPU PC makes the model, and it lands in Assets/Generated as a prefab with LODGroup and convex colliders.",
+  "unity": "2022.3",
+  "dependencies": { "com.unity.cloud.gltfast": "6.8.0" }
+}

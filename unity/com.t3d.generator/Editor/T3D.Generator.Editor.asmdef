@@ -1,0 +1,6 @@
+{
+  "name": "T3D.Generator.Editor",
+  "references": [],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false
+}
