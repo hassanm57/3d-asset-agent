@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 from .stages import qc
-from .stages.utils import fit_on_canvas, free_gpu, grid, match_exposure, stage
+from .stages.utils import fit_on_canvas, free_gpu, grid, match_exposure, say, stage
 
 
 def main() -> None:
@@ -38,13 +38,19 @@ def main() -> None:
                     help="reference camera asked of SDXL; MV-Adapter expects 'front'")
     ap.add_argument("--negative", default="", help="extra SDXL negative prompt terms")
     ap.add_argument("--out", default="outputs")
+    ap.add_argument("--dir", help="exact output folder (the job server sets this); overrides --out")
+    ap.add_argument("--until", choices=["candidates", "views"], default="views",
+                    help="'candidates': stop after painting and scoring, so a person can pick one")
+    ap.add_argument("--pick", type=int, help="seed of an already painted candidate in --dir: skip painting, make views")
     args = ap.parse_args()
 
     slug = "_".join(args.subject.lower().split())[:48]
-    out = Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.7 else ""))
+    out = Path(args.dir) if args.dir else Path(args.out) / (slug + (f"_fill{args.fill}" if args.fill != 0.7 else ""))
     (out / "candidates").mkdir(parents=True, exist_ok=True)
     (out / "views").mkdir(exist_ok=True)
     log: dict = {"subject": args.subject, "view": args.view, "negative": args.negative, "timings": {}}
+    if args.pick is not None:
+        return make_views(args, out, log)
     seeds = [args.seed + i for i in range(args.candidates)]
 
     # 1) Text -> N reference candidates
@@ -62,11 +68,14 @@ def main() -> None:
         matter = Matter()
         cutouts = [matter(c) for c in cands]
     scored = []
-    for s, img, cut in zip(seeds, cands, cutouts):
+    for i, (s, img, cut) in enumerate(zip(seeds, cands, cutouts)):
         img.save(out / "candidates" / f"cand_{s}.png")
         cut.save(out / "candidates" / f"cand_{s}_rgba.png")
         scored.append({"seed": s, **qc.mask_stats(cut)})
+        say(candidate=i, seed=s, img=f"candidates/cand_{s}.png", cut=f"candidates/cand_{s}_rgba.png",
+            ok=bool(scored[-1]["ok"]), reason=scored[-1]["reason"])
     best_i = max(range(len(scored)), key=lambda i: scored[i]["score"])
+    say(suggested=best_i)
     log["candidates"] = scored
     log["chosen_seed"] = seeds[best_i]
     grid(cutouts, cols=len(cutouts),
@@ -76,9 +85,29 @@ def main() -> None:
     if not scored[best_i]["ok"]:
         print("WARNING: no candidate passed all checks; continuing with the best one")
 
-    ref_rgba = cutouts[best_i]
-    cands[best_i].save(out / "reference.png")
+    if args.until == "candidates":
+        (out / "report.json").write_text(json.dumps(log, indent=2))
+        print(f"saved {out.resolve()}")
+        return
+    del matter; free_gpu()
+    args.pick = seeds[best_i]
+    make_views(args, out, log)
+
+
+def make_views(args, out: Path, log: dict) -> None:
+    """Chosen candidate -> 6 consistent views, retrying with a new seed if QC fails."""
+    from PIL import Image
+
+    from .stages.matte import Matter
+
+    old = out / "report.json"
+    if old.exists():
+        log = {**json.loads(old.read_text()), **log, "timings": {**json.loads(old.read_text()).get("timings", {}), **log["timings"]}}
+    log["chosen_seed"] = args.pick
+    ref_rgba = Image.open(out / "candidates" / f"cand_{args.pick}_rgba.png")
+    Image.open(out / "candidates" / f"cand_{args.pick}.png").save(out / "reference.png")
     ref_rgba.save(out / "reference_rgba.png")
+    matter = Matter()
     matter.to("cpu")  # keep it loaded in RAM; it's needed again after each multi-view attempt
 
     # 3) Reference -> 6 consistent views, retrying with a new seed if QC fails
@@ -108,6 +137,7 @@ def main() -> None:
         (a_dir / "raw").mkdir(parents=True, exist_ok=True)
         for az, v in zip(AZIMUTHS, views):
             v.save(a_dir / "raw" / f"view_{az:03d}.png")  # straight from MV-Adapter, gray bg
+        say(attempt=k, passed=bool(q["pass"]))
         failed = [c for c, ok in q["checks"].items() if not ok]
         print(f"attempt {k} (seed {mv_seed}): {'PASS' if q['pass'] else 'FAIL ' + str(failed)}")
         attempts.append({"seed": mv_seed, "qc": q, "views": view_cut, "dir": a_dir.name})
@@ -125,9 +155,11 @@ def main() -> None:
 
     (out / "views_norm").mkdir(exist_ok=True)
     view_norm = {az: match_exposure(v, ref_rgba) for az, v in view_cut.items()}
+    (out / "views").mkdir(exist_ok=True)
     for az in AZIMUTHS:
         view_cut[az].save(out / "views" / f"view_{az:03d}.png")
         view_norm[az].save(out / "views_norm" / f"view_{az:03d}.png")
+        say(view=az, img=f"views/view_{az:03d}.png")
     log["multiview_qc"] = best["qc"]
     log["multiview_qc_normalized"] = qc.color_consistency(view_norm, ref_rgba)
     grid([reference] + list(view_cut.values()) + [reference] + list(view_norm.values()), cols=7,

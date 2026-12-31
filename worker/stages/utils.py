@@ -99,3 +99,9 @@ def grid(images: list[Image.Image], cols: int, cell: int = 384, labels: list[str
             draw.rectangle((x, y, x + cell, y + 22), fill=(0, 0, 0))
             draw.text((x + 6, y + 5), labels[i], fill=(255, 255, 255))
     return sheet
+
+
+def say(**event) -> None:
+    """One machine-readable line for the job server: `@@ {json}`. People reading the log can skip these."""
+    import json
+    print("@@ " + json.dumps(event), flush=True)
